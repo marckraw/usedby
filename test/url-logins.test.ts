@@ -4,7 +4,7 @@ import { parseDefinitions } from '../src/definitions.ts';
 import { extract, readNpmRanges } from '../src/extract.ts';
 
 test('a login in a dependency URL is not kept', () => {
-  const ranges = readNpmRanges(
+  const read = readNpmRanges(
     JSON.stringify({
       dependencies: {
         alias: 'npm:@acme/ui@4.0.0',
@@ -17,7 +17,7 @@ test('a login in a dependency URL is not kept', () => {
       },
     }),
   );
-  assert.deepEqual(ranges, {
+  assert.deepEqual(read?.ranges, {
     alias: 'npm:@acme/ui@4.0.0',
     bare: 'git+ssh://git@github.com/acme/a.git#v1',
     both: 'git+https://***@github.com/acme/b.git#v2',
