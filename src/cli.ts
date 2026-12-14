@@ -113,10 +113,10 @@ const run = async (command: Command): Promise<number> => {
 try {
   process.exitCode = await run(parseCommand(process.argv.slice(2)));
 } catch (error) {
-  process.exitCode = 2;
   const text =
     error instanceof UserError
       ? `usedby: ${error.message}`
       : `usedby: unexpected error. Please report it: https://github.com/marckraw/usedby/issues\n${error instanceof Error ? error.stack : String(error)}`;
-  note(text.split('\n').map(printable).join('\n'));
+  // Requests still waiting their turn would keep the command running, for minutes at worst.
+  process.stderr.write(`${text.split('\n').map(printable).join('\n')}\n`, () => process.exit(2));
 }
