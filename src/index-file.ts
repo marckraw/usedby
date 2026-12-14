@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
@@ -70,10 +70,21 @@ export const readIndex = async (path = indexPath()): Promise<Index | null> => {
   }
 };
 
-/** Replaces the index in one step. Only its owner can read it: it names private repositories. */
+/**
+ * Replaces the index in one step. Only its owner can read it or list its folder: it names private
+ * repositories.
+ */
 export const writeIndex = async (index: Index, path = indexPath()): Promise<void> => {
-  await mkdir(dirname(path), { recursive: true });
+  const folder = dirname(path);
+  await mkdir(folder, { mode: 0o700, recursive: true });
+  // An earlier version may have made the folder, open to others.
+  await chmod(folder, 0o700);
   const temporary = `${path}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify(index), { mode: 0o600 });
-  await rename(temporary, path);
+  try {
+    await writeFile(temporary, JSON.stringify(index), { mode: 0o600 });
+    await rename(temporary, path);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw new UserError(`cannot write ${path}: ${messageOf(error)}`);
+  }
 };
