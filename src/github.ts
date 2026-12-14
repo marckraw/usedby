@@ -42,6 +42,17 @@ export interface RestResult<T> {
   link: string | null;
 }
 
+/** The token as it goes in a header. A bad one is refused here: fetch would print it in its error. */
+export const cleanToken = (token: string): string => {
+  const clean = token.trim();
+  if (!/^[\u0021-\u007E]+$/.test(clean)) {
+    throw new UserError(
+      'the GitHub token has a space, a line break or another character no token has: copy it again, or run "gh auth login"',
+    );
+  }
+  return clean;
+};
+
 const errorBodySchema = z.object({ message: z.string() });
 
 const graphqlErrorsSchema = z.object({
@@ -107,7 +118,7 @@ export const createGitHub = (
   const graphql = createLimiter({ concurrency: 10, perWindow: 1000, windowMs: 60_000 });
   const headers = {
     accept: 'application/vnd.github+json',
-    authorization: `Bearer ${token}`,
+    authorization: `Bearer ${cleanToken(token)}`,
     'user-agent': 'usedby',
     'x-github-api-version': '2022-11-28',
   };
