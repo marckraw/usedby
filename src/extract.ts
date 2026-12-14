@@ -84,23 +84,38 @@ export const wantedPaths = (
   return wanted;
 };
 
-/** The first version a fallback finds for this marker. The marker itself is read before other files. */
-const findDeclared = (
+type Declared = Pick<ProjectUse, 'from' | 'version'>;
+
+const NOT_DECLARED: Declared = { from: null, version: null };
+
+/**
+ * Finds the version the fallbacks give a marker: the first one, where the marker itself is read
+ * before other files. Each file is searched once, however many markers there are.
+ */
+const createFinder = (
   { fallbacks }: Definition,
-  marker: string,
   paths: ReadonlyArray<string>,
   texts: ReadonlyMap<string, string>,
-): { from: string; version: string } | null => {
-  for (const { files, pattern } of fallbacks) {
-    const candidates = fallbackPaths(files, paths);
-    for (const from of candidates.includes(marker) ? [marker, ...candidates] : candidates) {
-      const version = new RegExp(pattern).exec(texts.get(from) ?? '')?.[1];
-      if (version !== undefined) {
-        return { from, version: cleanVersion(version) };
+): ((marker: string) => Declared) => {
+  const found = fallbacks.map(({ files, pattern }) => {
+    const search = new RegExp(pattern);
+    return new Map(
+      fallbackPaths(files, paths).flatMap((from) => {
+        const version = search.exec(texts.get(from) ?? '')?.[1];
+        return version === undefined ? [] : [[from, { from, version: cleanVersion(version) }]];
+      }),
+    );
+  });
+  const firsts = found.map((byPath) => byPath.values().next().value);
+  return (marker) => {
+    for (const [index, byPath] of found.entries()) {
+      const declared = byPath.get(marker) ?? firsts[index];
+      if (declared !== undefined) {
+        return declared;
       }
     }
-  }
-  return null;
+    return NOT_DECLARED;
+  };
 };
 
 export interface Extracted {
@@ -143,8 +158,8 @@ export const extract = (
       continue;
     }
 
+    const findDeclared = createFinder(definition, paths, texts);
     for (const path of markers) {
-      const declared = findDeclared(definition, path, paths, texts);
       const field =
         definition.versionField === undefined
           ? undefined
@@ -152,7 +167,7 @@ export const extract = (
       uses.push(
         typeof field === 'string'
           ? { from: path, path, project, version: cleanVersion(field) }
-          : { from: declared?.from ?? null, path, project, version: declared?.version ?? null },
+          : { ...findDeclared(path), path, project },
       );
     }
   }
