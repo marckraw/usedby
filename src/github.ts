@@ -10,7 +10,7 @@ const LONGEST_WAIT_MS = 120_000;
 const TIMEOUT_MS = 60_000;
 
 /** GitHub answered, but not with what was asked for. */
-export class GitHubError extends Error {
+export class GitHubError extends UserError {
   override name = 'GitHubError';
   readonly status: number;
 

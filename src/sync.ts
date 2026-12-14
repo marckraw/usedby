@@ -9,6 +9,8 @@ import type { Index, IndexedRepo } from './index-file.ts';
 
 const BLOBS_PER_QUERY = 50;
 const IDS_PER_QUERY = 100;
+/** With this many unreadable files, the problem is not in the files. */
+const MOST_FAILED_BLOBS = 25;
 const REPOS_PER_PAGE = 100;
 
 type ListedRepo = Omit<IndexedRepo, 'npm' | 'uses' | 'warnings'>;
@@ -200,12 +202,16 @@ interface Blob {
   sha: string;
 }
 
-/** The text of each blob by hash. One GitHub cannot give as text is left out. */
+/**
+ * The text of each blob by hash, and why the request for a blob failed. One GitHub answers for but
+ * cannot give as text is in neither.
+ */
 const readBlobs = async (
   github: GitHub,
   blobs: ReadonlyArray<Blob>,
   onRead: (count: number) => void,
-): Promise<Map<string, string>> => {
+): Promise<{ failed: Map<string, string>; texts: Map<string, string> }> => {
+  const failed = new Map<string, string>();
   const texts = new Map<string, string>();
 
   const read = async (batch: ReadonlyArray<Blob>): Promise<void> => {
@@ -228,8 +234,14 @@ const readBlobs = async (
       onRead(batch.length);
     } catch (error) {
       // GitHub gives up on a query that takes too long: ask for less at once.
-      if (!(error instanceof GitHubError) || batch.length === 1) {
+      if (!(error instanceof GitHubError) || failed.size >= MOST_FAILED_BLOBS) {
         throw error;
+      }
+      const [only] = batch;
+      if (batch.length === 1 && only !== undefined) {
+        failed.set(only.sha, messageOf(error));
+        onRead(1);
+        return;
       }
       const middle = Math.ceil(batch.length / 2);
       await Promise.all([read(batch.slice(0, middle)), read(batch.slice(middle))]);
@@ -237,7 +249,7 @@ const readBlobs = async (
   };
 
   await Promise.all(chunk(blobs, BLOBS_PER_QUERY).map(read));
-  return texts;
+  return { failed, texts };
 };
 
 const hashDefinitions = (definitions: Definitions): string =>
@@ -324,7 +336,7 @@ export const sync = async ({
     }
   }
   let blobsRead = 0;
-  const texts = await readBlobs(github, [...blobs.values()], (count) => {
+  const { failed, texts } = await readBlobs(github, [...blobs.values()], (count) => {
     blobsRead += count;
     onProgress(`Reading dependency files: ${blobsRead} of ${blobs.size}`);
   });
@@ -336,6 +348,13 @@ export const sync = async ({
       continue;
     }
     const paths = [...tree.files.keys()];
+    const failure = [...wantedPaths(definitions, paths)]
+      .map((path) => ({ path, reason: failed.get(tree.files.get(path) ?? '') }))
+      .find(({ reason }) => reason !== undefined);
+    if (failure !== undefined) {
+      unread.set(repo.name, `${failure.path}: ${failure.reason}`);
+      continue;
+    }
     const contents = new Map<string, string>();
     const warnings = tree.truncated ? ['GitHub cut the file list short'] : [];
     for (const path of wantedPaths(definitions, paths)) {
