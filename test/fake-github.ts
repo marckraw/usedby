@@ -32,7 +32,12 @@ const send = (
 /** A GitHub with just the calls usedby makes. `repos` may change between syncs. */
 export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
   const requests: Array<string> = [];
-  const state = { failGraphqlAbove: Infinity, login: 'ada', pageSize: 2 };
+  const state: {
+    failBlob: string | null;
+    failGraphqlAbove: number;
+    login: string;
+    pageSize: number;
+  } = { failBlob: null, failGraphqlAbove: Infinity, login: 'ada', pageSize: 2 };
 
   const find = (id: string) => repos.find(({ name }) => `id:${name}` === id);
 
@@ -73,7 +78,10 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
     }
     const blobs = [...query.matchAll(/(b\d+): node\(id: "id:([^"]+)"\).*?oid: "sha:([^"]+)"/g)];
     requests.push(`graphql blobs ${blobs.length}`);
-    if (blobs.length > state.failGraphqlAbove) {
+    if (
+      blobs.length > state.failGraphqlAbove ||
+      (state.failBlob !== null && query.includes(`"${state.failBlob}"`))
+    ) {
       return null;
     }
     const data: Record<string, { object: { isTruncated: boolean; text: string | null } }> = {};
