@@ -1,0 +1,384 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import type { Definitions } from './definitions.ts';
+import { messageOf, UserError } from './errors.ts';
+import { extract, wantedPaths } from './extract.ts';
+import { GitHubError } from './github.ts';
+import type { GitHub } from './github.ts';
+import type { Index, IndexedRepo } from './index-file.ts';
+
+const BLOBS_PER_QUERY = 50;
+const IDS_PER_QUERY = 100;
+const REPOS_PER_PAGE = 100;
+
+type ListedRepo = Omit<IndexedRepo, 'npm' | 'uses' | 'warnings'>;
+
+interface Tree {
+  /** Content hash by path. */
+  files: Map<string, string>;
+  truncated: boolean;
+}
+
+export interface SyncStats {
+  /** Repositories whose files were read. */
+  read: number;
+  removed: number;
+  total: number;
+}
+
+export interface SyncOptions {
+  definitions: Definitions;
+  /** Read every repository, also those with no push since the last sync. */
+  full: boolean;
+  github: GitHub;
+  now: Date;
+  onProgress: (message: string) => void;
+  previous: Index | null;
+}
+
+const restRepoSchema = z
+  .object({
+    archived: z.boolean(),
+    default_branch: z.string(),
+    fork: z.boolean(),
+    full_name: z.string(),
+    node_id: z.string(),
+    private: z.boolean(),
+    pushed_at: z.string().nullable(),
+  })
+  .transform((repo) => ({
+    archived: repo.archived,
+    branch: repo.default_branch,
+    fork: repo.fork,
+    id: repo.node_id,
+    name: repo.full_name,
+    private: repo.private,
+    pushedAt: repo.pushed_at,
+  }));
+
+const graphqlRepoSchema = z
+  .object({
+    defaultBranchRef: z.object({ name: z.string() }).nullable(),
+    id: z.string(),
+    isArchived: z.boolean(),
+    isFork: z.boolean(),
+    isPrivate: z.boolean(),
+    nameWithOwner: z.string(),
+    pushedAt: z.string().nullable(),
+  })
+  .transform((repo) => ({
+    archived: repo.isArchived,
+    branch: repo.defaultBranchRef?.name ?? '',
+    fork: repo.isFork,
+    id: repo.id,
+    name: repo.nameWithOwner,
+    private: repo.isPrivate,
+    pushedAt: repo.pushedAt,
+  }));
+
+const REPO_FIELDS =
+  'id nameWithOwner isArchived isFork isPrivate pushedAt defaultBranchRef { name }';
+
+const chunk = <T>(items: ReadonlyArray<T>, size: number): Array<Array<T>> =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, (index + 1) * size),
+  );
+
+/** The number of pages a Link header announces. */
+export const lastPage = (link: string | null): number =>
+  Number(/[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(link ?? '')?.[1] ?? 1);
+
+/** Asks for as many pages as the last sync had at once, and for any more when the first page names them. */
+const listWithRest = async (github: GitHub, expected: number): Promise<Array<ListedRepo>> => {
+  const readPages = (from: number, to: number) =>
+    Promise.all(
+      Array.from({ length: Math.max(0, to - from + 1) }, (_, index) =>
+        github.rest(
+          `user/repos?per_page=${REPOS_PER_PAGE}&affiliation=owner,collaborator,organization_member&sort=full_name&page=${from + index}`,
+          z.array(restRepoSchema),
+        ),
+      ),
+    );
+  const guess = Math.max(1, Math.ceil(expected / REPOS_PER_PAGE));
+  const pages = await readPages(1, guess);
+  const more = await readPages(guess + 1, lastPage(pages[0]?.link ?? null));
+  return [...pages, ...more].flatMap(({ body }) => body);
+};
+
+const idPageSchema = z.object({
+  viewer: z.object({
+    repositories: z.object({
+      nodes: z.array(z.object({ id: z.string(), nameWithOwner: z.string() })),
+      pageInfo: z.object({ endCursor: z.string().nullable(), hasNextPage: z.boolean() }),
+    }),
+  }),
+});
+
+const listIdPage = async (github: GitHub, after: string | null) => {
+  const { data } = await github.graphql(
+    `query ($after: String) { viewer { repositories(first: 100, after: $after,
+      affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
+      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+    ) { pageInfo { hasNextPage endCursor } nodes { id nameWithOwner } } } }`,
+    { after },
+    idPageSchema,
+  );
+  return data.viewer.repositories;
+};
+
+/** The names and ids GraphQL lists. Slower than REST, but it also has forks in other people's accounts. */
+const listIdsWithGraphql = async (github: GitHub): Promise<Map<string, string>> => {
+  const ids = new Map<string, string>();
+  let after: string | null = null;
+  for (;;) {
+    const { nodes, pageInfo } = await listIdPage(github, after);
+    for (const { id, nameWithOwner } of nodes) {
+      ids.set(nameWithOwner, id);
+    }
+    if (!pageInfo.hasNextPage) {
+      return ids;
+    }
+    after = pageInfo.endCursor;
+  }
+};
+
+/** The repositories with these ids that still exist and can be seen. */
+const listById = async (github: GitHub, ids: ReadonlyArray<string>): Promise<Array<ListedRepo>> => {
+  const batches = await Promise.all(
+    chunk(ids, IDS_PER_QUERY).map(async (batch) => {
+      const { data, errors } = await github.graphql(
+        `query ($ids: [ID!]!) { nodes(ids: $ids) { ... on Repository { ${REPO_FIELDS} } } }`,
+        { ids: batch },
+        z.object({ nodes: z.array(graphqlRepoSchema.nullable()) }),
+      );
+      const problem = errors.find((type) => type !== 'NOT_FOUND');
+      if (problem !== undefined) {
+        throw new UserError(`GitHub could not list every repository: ${problem}`);
+      }
+      return data.nodes;
+    }),
+  );
+  return batches.flat().flatMap((repo) => (repo === null ? [] : [repo]));
+};
+
+const treeSchema = z.object({
+  tree: z.array(z.object({ path: z.string(), sha: z.string().nullish(), type: z.string() })),
+  truncated: z.boolean(),
+});
+
+const readTree = async (github: GitHub, repo: ListedRepo): Promise<Tree> => {
+  const files = new Map<string, string>();
+  if (repo.branch === '') {
+    return { files, truncated: false };
+  }
+  try {
+    const { body } = await github.rest(
+      `repos/${repo.name}/git/trees/${encodeURIComponent(repo.branch)}?recursive=1`,
+      treeSchema,
+    );
+    for (const { path, sha, type } of body.tree) {
+      if (type === 'blob' && sha) {
+        files.set(path, sha);
+      }
+    }
+    return { files, truncated: body.truncated };
+  } catch (error) {
+    // 409 is GitHub's answer for a repository without commits.
+    if (error instanceof GitHubError && error.status === 409) {
+      return { files, truncated: false };
+    }
+    throw error;
+  }
+};
+
+const blobSchema = z.object({
+  object: z.object({ isTruncated: z.boolean(), text: z.string().nullable() }).nullish(),
+});
+
+interface Blob {
+  repoId: string;
+  sha: string;
+}
+
+/** The text of each blob by hash. One GitHub cannot give as text is left out. */
+const readBlobs = async (
+  github: GitHub,
+  blobs: ReadonlyArray<Blob>,
+  onRead: (count: number) => void,
+): Promise<Map<string, string>> => {
+  const texts = new Map<string, string>();
+
+  const read = async (batch: ReadonlyArray<Blob>): Promise<void> => {
+    const fields = batch.map(
+      ({ repoId, sha }, index) =>
+        `b${index}: node(id: ${JSON.stringify(repoId)}) { ... on Repository { object(oid: ${JSON.stringify(sha)}) { ... on Blob { text isTruncated } } } }`,
+    );
+    try {
+      const { data } = await github.graphql(
+        `{ ${fields.join('\n')} }`,
+        {},
+        z.record(z.string(), blobSchema.nullable()),
+      );
+      for (const [index, { sha }] of batch.entries()) {
+        const blob = data[`b${index}`]?.object;
+        if (blob && !blob.isTruncated && blob.text !== null) {
+          texts.set(sha, blob.text);
+        }
+      }
+      onRead(batch.length);
+    } catch (error) {
+      // GitHub gives up on a query that takes too long: ask for less at once.
+      if (!(error instanceof GitHubError) || batch.length === 1) {
+        throw error;
+      }
+      const middle = Math.ceil(batch.length / 2);
+      await Promise.all([read(batch.slice(0, middle)), read(batch.slice(middle))]);
+    }
+  };
+
+  await Promise.all(chunk(blobs, BLOBS_PER_QUERY).map(read));
+  return texts;
+};
+
+const hashDefinitions = (definitions: Definitions): string =>
+  createHash('sha256')
+    .update(JSON.stringify([...definitions]))
+    .digest('hex')
+    .slice(0, 16);
+
+/**
+ * Brings the index up to date. Only repositories pushed to since the last sync are read, unless
+ * there is nothing to build on: no index, another account's, or other project definitions.
+ *
+ * A repository that cannot be read keeps its old record and is named in `unread`. The next sync
+ * tries it again.
+ */
+export const sync = async ({
+  definitions,
+  full,
+  github,
+  now,
+  onProgress,
+  previous,
+}: SyncOptions): Promise<{ index: Index; stats: SyncStats }> => {
+  onProgress('Listing repositories');
+  const definitionsHash = hashDefinitions(definitions);
+  const [{ body: user }, listed] = await Promise.all([
+    github.rest('user', z.object({ login: z.string() })),
+    listWithRest(github, previous?.repos.length ?? 0),
+  ]);
+  const base =
+    previous?.login === user.login && previous.definitions === definitionsHash ? previous : null;
+  const readAll = full || base === null;
+
+  const ids = readAll
+    ? await listIdsWithGraphql(github)
+    : new Map(base.repos.map(({ id, name }) => [name, id] as const));
+  const names = new Set(listed.map(({ name }) => name));
+  const others = await listById(
+    github,
+    [...ids].flatMap(([name, id]) => (names.has(name) ? [] : [id])),
+  );
+  // A renamed repository is in both lists, with the same name by now.
+  const repos = [...listed, ...others.filter(({ name }) => !names.has(name))];
+
+  const before = new Map((base?.repos ?? []).map((repo) => [repo.name, repo]));
+  const retry = new Set((base?.unread ?? []).map(({ name }) => name));
+  const changed = repos.filter((repo) => {
+    const old = before.get(repo.name);
+    return (
+      readAll ||
+      old === undefined ||
+      old.pushedAt !== repo.pushedAt ||
+      old.branch !== repo.branch ||
+      retry.has(repo.name)
+    );
+  });
+
+  const unread = new Map<string, string>();
+  const trees = new Map<string, Tree>();
+  let treesRead = 0;
+  await Promise.all(
+    changed.map(async (repo) => {
+      try {
+        trees.set(repo.name, await readTree(github, repo));
+      } catch (error) {
+        if (!(error instanceof GitHubError)) {
+          throw error;
+        }
+        unread.set(repo.name, messageOf(error));
+      }
+      treesRead += 1;
+      onProgress(`Reading file lists: ${treesRead} of ${changed.length} repositories`);
+    }),
+  );
+
+  const blobs = new Map<string, Blob>();
+  for (const repo of changed) {
+    const tree = trees.get(repo.name);
+    for (const path of wantedPaths(definitions, [...(tree?.files.keys() ?? [])])) {
+      const sha = tree?.files.get(path);
+      if (sha !== undefined) {
+        blobs.set(sha, { repoId: repo.id, sha });
+      }
+    }
+  }
+  let blobsRead = 0;
+  const texts = await readBlobs(github, [...blobs.values()], (count) => {
+    blobsRead += count;
+    onProgress(`Reading dependency files: ${blobsRead} of ${blobs.size}`);
+  });
+
+  const fresh = new Map<string, IndexedRepo>();
+  for (const repo of changed) {
+    const tree = trees.get(repo.name);
+    if (tree === undefined) {
+      continue;
+    }
+    const paths = [...tree.files.keys()];
+    const contents = new Map<string, string>();
+    const warnings = tree.truncated ? ['GitHub cut the file list short'] : [];
+    for (const path of wantedPaths(definitions, paths)) {
+      const text = texts.get(tree.files.get(path) ?? '');
+      if (text === undefined) {
+        warnings.push(`${path} could not be read`);
+      } else {
+        contents.set(path, text);
+      }
+    }
+    const { invalid, npm, uses } = extract(definitions, paths, contents);
+    for (const path of invalid) {
+      if (contents.has(path)) {
+        warnings.push(`${path} is not valid JSON`);
+      }
+    }
+    fresh.set(repo.name, { ...repo, npm, uses, warnings });
+  }
+
+  const records = repos.flatMap((repo) => {
+    const record = fresh.get(repo.name);
+    if (record !== undefined) {
+      return [record];
+    }
+    const old = before.get(repo.name);
+    // An unread repository keeps its old push time too: what is recorded is from back then.
+    return old === undefined ? [] : [unread.has(repo.name) ? old : { ...old, ...repo }];
+  });
+
+  const current = new Set(repos.map(({ name }) => name));
+  return {
+    index: {
+      definitions: definitionsHash,
+      login: user.login,
+      repos: records.toSorted((a, b) => a.name.localeCompare(b.name)),
+      schema: 1,
+      syncedAt: now.toISOString(),
+      unread: [...unread].map(([name, reason]) => ({ name, reason })),
+    },
+    stats: {
+      read: fresh.size,
+      removed: [...before.keys()].filter((name) => !current.has(name)).length,
+      total: repos.length,
+    },
+  };
+};

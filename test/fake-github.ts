@@ -1,0 +1,169 @@
+import { createServer } from 'node:http';
+import type { ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { z } from 'zod';
+
+export interface FakeRepo {
+  archived?: boolean;
+  /** Listed by GraphQL only, as GitHub does for forks in other people's accounts. */
+  graphqlOnly?: boolean;
+  files: Record<string, string>;
+  name: string;
+  pushedAt: string;
+  /** Answer the file list with this status. */
+  treeStatus?: number;
+}
+
+const requestSchema = z.object({
+  query: z.string(),
+  variables: z.object({ ids: z.array(z.string()).optional() }),
+});
+
+const send = (
+  response: ServerResponse,
+  status: number,
+  json: string,
+  headers: Record<string, string> = {},
+) => {
+  response.writeHead(status, { 'content-type': 'application/json', ...headers });
+  response.end(json);
+};
+
+/** A GitHub with just the calls usedby makes. `repos` may change between syncs. */
+export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
+  const requests: Array<string> = [];
+  const state = { failGraphqlAbove: Infinity, login: 'ada', pageSize: 2 };
+
+  const find = (id: string) => repos.find(({ name }) => `id:${name}` === id);
+
+  const answerGraphql = (body: string): string | null => {
+    const { query, variables } = requestSchema.parse(JSON.parse(body));
+    if (query.includes('viewer')) {
+      requests.push('graphql list');
+      return JSON.stringify({
+        data: {
+          viewer: {
+            repositories: {
+              nodes: repos.map(({ name }) => ({ id: `id:${name}`, nameWithOwner: name })),
+              pageInfo: { endCursor: null, hasNextPage: false },
+            },
+          },
+        },
+      });
+    }
+    if (query.includes('nodes(')) {
+      const nodes = (variables.ids ?? []).map((id) => {
+        const repo = find(id);
+        return repo === undefined
+          ? null
+          : {
+              defaultBranchRef: { name: 'main' },
+              id,
+              isArchived: false,
+              isFork: true,
+              isPrivate: true,
+              nameWithOwner: repo.name,
+              pushedAt: repo.pushedAt,
+            };
+      });
+      return JSON.stringify({
+        data: { nodes },
+        errors: nodes.includes(null) ? [{ message: 'gone', type: 'NOT_FOUND' }] : undefined,
+      });
+    }
+    const blobs = [...query.matchAll(/(b\d+): node\(id: "id:([^"]+)"\).*?oid: "sha:([^"]+)"/g)];
+    requests.push(`graphql blobs ${blobs.length}`);
+    if (blobs.length > state.failGraphqlAbove) {
+      return null;
+    }
+    const data: Record<string, { object: { isTruncated: boolean; text: string | null } }> = {};
+    for (const [, alias = '', , sha = ''] of blobs) {
+      const [owner, path = ''] = sha.split('|');
+      const text = find(`id:${owner}`)?.files[path] ?? null;
+      data[alias] = { object: { isTruncated: false, text } };
+    }
+    return JSON.stringify({ data });
+  };
+
+  const server = createServer((request, response) => {
+    void (async () => {
+      let body = '';
+      for await (const part of request) {
+        body += String(part);
+      }
+      const url = new URL(request.url ?? '', 'http://fake');
+      if (request.headers.authorization !== 'Bearer good') {
+        send(response, 401, '{"message":"Bad credentials"}');
+        return;
+      }
+      if (url.pathname === '/user') {
+        send(response, 200, JSON.stringify({ login: state.login }));
+        return;
+      }
+      if (url.pathname === '/user/repos') {
+        const page = Number(url.searchParams.get('page'));
+        const listed = repos.filter(({ graphqlOnly }) => graphqlOnly !== true);
+        const pages = Math.max(1, Math.ceil(listed.length / state.pageSize));
+        send(
+          response,
+          200,
+          JSON.stringify(
+            listed.slice((page - 1) * state.pageSize, page * state.pageSize).map((repo) => ({
+              archived: repo.archived ?? false,
+              default_branch: 'main',
+              fork: false,
+              full_name: repo.name,
+              node_id: `id:${repo.name}`,
+              private: true,
+              pushed_at: repo.pushedAt,
+            })),
+          ),
+          pages > 1
+            ? { link: `<http://fake/user/repos?per_page=2&page=${pages}>; rel="last"` }
+            : {},
+        );
+        return;
+      }
+      if (url.pathname === '/graphql') {
+        const answer = answerGraphql(body);
+        send(response, answer === null ? 403 : 200, answer ?? '{"message":"too much"}');
+        return;
+      }
+      const name = /^\/repos\/([^/]+\/[^/]+)\/git\/trees\/main$/.exec(url.pathname)?.[1];
+      const repo = repos.find((candidate) => candidate.name === name);
+      requests.push(`tree ${name}`);
+      if (repo === undefined || repo.treeStatus !== undefined) {
+        send(response, repo?.treeStatus ?? 404, '{"message":"no tree"}');
+        return;
+      }
+      send(
+        response,
+        200,
+        JSON.stringify({
+          tree: Object.keys(repo.files).map((path) => ({
+            path,
+            sha: `sha:${repo.name}|${path}`,
+            type: 'blob',
+          })),
+          truncated: false,
+        }),
+      );
+    })();
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  // SAFETY: a server listening on a TCP port has an AddressInfo address.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const { port } = server.address() as AddressInfo;
+
+  return {
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+    requests,
+    state,
+    url: `http://127.0.0.1:${port}`,
+  };
+};

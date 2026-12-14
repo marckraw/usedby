@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+import { readFile } from 'node:fs/promises';
+import { z } from 'zod';
+import { HELP, parseCommand } from './args.ts';
+import type { Command } from './args.ts';
+import { loadDefinitions } from './definitions.ts';
+import type { Definitions } from './definitions.ts';
+import { UserError } from './errors.ts';
+import { describeAge, describeGaps, formatProblems, formatUsages, printable } from './format.ts';
+import { readIndex, writeIndex } from './index-file.ts';
+import type { Index } from './index-file.ts';
+import { findUsages } from './query.ts';
+
+const print = (text: string): void => {
+  process.stdout.write(`${text}\n`);
+};
+
+const note = (text: string): void => {
+  process.stderr.write(`${text}\n`);
+};
+
+const showProgress = (message: string): void => {
+  if (process.stderr.isTTY) {
+    process.stderr.write(`\r\u001B[2K${message}`);
+  }
+};
+
+const runSync = async (definitions: Definitions, full: boolean): Promise<Index> => {
+  // Loaded only here, so a question answered from the index does not pay for it.
+  const [{ createGitHub, findToken }, { sync }] = await Promise.all([
+    import('./github.ts'),
+    import('./sync.ts'),
+  ]);
+  const started = performance.now();
+  try {
+    const { index, stats } = await sync({
+      definitions,
+      full,
+      github: createGitHub(await findToken()),
+      now: new Date(),
+      onProgress: showProgress,
+      previous: await readIndex(),
+    });
+    await writeIndex(index);
+    showProgress('');
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    note(
+      `Synced in ${seconds} s: read ${stats.read} of ${stats.total} repositories${stats.removed > 0 ? `, removed ${stats.removed}` : ''}.`,
+    );
+    return index;
+  } catch (error) {
+    showProgress('');
+    throw error;
+  }
+};
+
+const requireIndex = async (): Promise<Index> => {
+  const index = await readIndex();
+  if (index === null) {
+    throw new UserError('there is no index yet: run "usedby sync" first');
+  }
+  return index;
+};
+
+const run = async (command: Command): Promise<number> => {
+  switch (command.kind) {
+    case 'help':
+      print(HELP);
+      return 0;
+    case 'version': {
+      const manifest = await readFile(new URL('../package.json', import.meta.url), 'utf8');
+      print(z.object({ version: z.string() }).parse(JSON.parse(manifest)).version);
+      return 0;
+    }
+    case 'sync': {
+      const index = await runSync(await loadDefinitions(), command.full);
+      describeGaps(index).forEach(note);
+      return 0;
+    }
+    case 'problems':
+      print(formatProblems(await requireIndex()));
+      return 0;
+    case 'find': {
+      const { json, project, refresh } = command;
+      const definitions = await loadDefinitions();
+      const index = refresh ? await runSync(definitions, false) : await requireIndex();
+      const usages = findUsages(index, project, new Set(definitions.keys()));
+      if (json) {
+        print(
+          JSON.stringify(
+            { project, syncedAt: index.syncedAt, unread: index.unread, usages },
+            null,
+            2,
+          ),
+        );
+      } else {
+        print(
+          usages.length === 0
+            ? `No repository uses ${printable(project)}.`
+            : formatUsages(project, usages),
+        );
+        note(['', describeAge(index, new Date()), ...describeGaps(index)].join('\n'));
+      }
+      return usages.length === 0 ? 1 : 0;
+    }
+  }
+};
+
+try {
+  process.exitCode = await run(parseCommand(process.argv.slice(2)));
+} catch (error) {
+  process.exitCode = 2;
+  if (error instanceof UserError) {
+    note(`usedby: ${error.message}`);
+  } else {
+    throw error;
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "name": "usedby",
+  "version": "0.1.0",
+  "description": "Find every GitHub repository you can reach that uses a project, and which version it uses",
+  "keywords": [
+    "cli",
+    "dependencies",
+    "github",
+    "inventory",
+    "versions"
+  ],
+  "homepage": "https://github.com/marckraw/usedby#readme",
+  "bugs": "https://github.com/marckraw/usedby/issues",
+  "license": "MIT",
+  "author": "Marcin Krawczyk",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marckraw/usedby.git"
+  },
+  "bin": {
+    "usedby": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test",
+    "dev": "node src/cli.ts",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint .",
+    "prepack": "npm run build",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/oxlint-config": "^0.3.0",
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "tsrs": "^7.1.0-rc.4",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}
