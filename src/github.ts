@@ -57,7 +57,11 @@ export const findToken = async (timeout = GH_TIMEOUT_MS): Promise<string> => {
     return fromEnvironment;
   }
   try {
-    const { stdout } = await promisify(execFile)('gh', ['auth', 'token'], { timeout });
+    const { stdout } = await promisify(execFile)(
+      'gh',
+      ['auth', 'token', '--hostname', 'github.com'],
+      { timeout },
+    );
     if (stdout.trim() !== '') {
       return stdout.trim();
     }
