@@ -39,7 +39,9 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
     failGraphqlAbove: number;
     login: string;
     pageSize: number;
-  } = { failBlob: null, failGraphqlAbove: Infinity, login: 'ada', pageSize: 2 };
+    /** What is left of the hourly limit, said with every REST answer; null says nothing. */
+    quota: { limit: number; remaining: number; resetInMinutes: number } | null;
+  } = { failBlob: null, failGraphqlAbove: Infinity, login: 'ada', pageSize: 2, quota: null };
 
   const find = (id: string) => repos.find(({ name }) => `id:${name}` === id);
 
@@ -118,6 +120,15 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
         body += String(part);
       }
       const url = new URL(request.url ?? '', 'http://fake');
+      if (state.quota !== null && url.pathname !== '/graphql') {
+        const { limit, remaining, resetInMinutes } = state.quota;
+        response.setHeader('x-ratelimit-limit', limit);
+        response.setHeader('x-ratelimit-remaining', remaining);
+        response.setHeader(
+          'x-ratelimit-reset',
+          Math.floor(Date.now() / 1000) + resetInMinutes * 60,
+        );
+      }
       if (request.headers.authorization !== 'Bearer good') {
         send(response, 401, '{"message":"Bad credentials"}');
         return;

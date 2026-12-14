@@ -4,6 +4,8 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { messageOf, UserError } from './errors.ts';
 import { createLimiter } from './limiter.ts';
+import { readQuota } from './quota.ts';
+import type { Quota } from './quota.ts';
 
 const ATTEMPTS = 4;
 const LONGEST_WAIT_MS = 120_000;
@@ -28,6 +30,8 @@ export interface GitHub {
     variables: GraphqlVariables,
     data: z.ZodType<T>,
   ): Promise<GraphqlResult<T>>;
+  /** The hourly limit for `rest`, as its last answer said it; null before one did. */
+  quota(): Quota | null;
   rest<T>(path: string, body: z.ZodType<T>): Promise<RestResult<T>>;
 }
 
@@ -167,10 +171,12 @@ export const createGitHub = (
     'x-github-api-version': '2022-11-28',
   };
 
+  let quota: Quota | null = null;
+
   const send = async (
     path: string,
     init: RequestInit,
-  ): Promise<{ link: string | null; sso: string | null; text: string }> => {
+  ): Promise<{ headers: Headers; link: string | null; sso: string | null; text: string }> => {
     for (let attempt = 1; ; attempt += 1) {
       let response: Response;
       let text: string;
@@ -192,6 +198,7 @@ export const createGitHub = (
 
       if (response.ok) {
         return {
+          headers: response.headers,
           link: response.headers.get('link'),
           sso: response.headers.get('x-github-sso'),
           text,
@@ -242,9 +249,12 @@ export const createGitHub = (
           })),
         };
       }),
+    quota: () => quota,
     rest: (path, body) =>
       rest(async () => {
-        const { link, sso, text } = await send(path, {});
+        const { headers: answered, link, sso, text } = await send(path, {});
+        // GitHub's /rate_limit can say that nothing is used while it refuses requests.
+        quota = readQuota(answered) ?? quota;
         return {
           body: parseText(text, body, path.split('?')[0] ?? path),
           hiddenOrgIds: hiddenOrgIds(sso),

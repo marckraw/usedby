@@ -5,7 +5,7 @@ export type Command =
   | { kind: 'find'; json: boolean; orgs: Array<string>; project: string; refresh: boolean }
   | { kind: 'help' }
   | { kind: 'problems' }
-  | { kind: 'sync'; full: boolean }
+  | { kind: 'sync'; force: boolean; full: boolean }
   | { kind: 'version' };
 
 export const HELP = `usedby: which of your GitHub repositories use a project, and at which version
@@ -24,6 +24,7 @@ Options:
   --refresh                Sync first, then answer
   --json                   Print JSON
   --full                   With sync: read every repository again, not only the changed ones
+  --force                  With sync: go on when it leaves little of GitHub's hourly limit
   -h, --help               Show this help
   -v, --version            Show the version
 
@@ -43,6 +44,7 @@ export const parseCommand = (args: Array<string>): Command => {
         allowPositionals: true,
         args,
         options: {
+          force: { default: false, type: 'boolean' },
           full: { default: false, type: 'boolean' },
           help: { default: false, short: 'h', type: 'boolean' },
           json: { default: false, type: 'boolean' },
@@ -71,14 +73,16 @@ export const parseCommand = (args: Array<string>): Command => {
       values.json ||
       values.refresh ||
       values.org.length > 0 ||
-      (values.full && project === 'problems')
+      ((values.full || values.force) && project === 'problems')
     ) {
       return fail(`"usedby ${project}" does not take that option`);
     }
-    return project === 'sync' ? { full: values.full, kind: 'sync' } : { kind: 'problems' };
+    return project === 'sync'
+      ? { force: values.force, full: values.full, kind: 'sync' }
+      : { kind: 'problems' };
   }
-  if (values.full) {
-    return fail('--full belongs to "usedby sync"');
+  if (values.full || values.force) {
+    return fail(`--${values.full ? 'full' : 'force'} belongs to "usedby sync"`);
   }
   return {
     json: values.json,

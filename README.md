@@ -31,7 +31,13 @@ usedby zod --json        # For scripts
 usedby problems          # What could not be read in full
 ```
 
-The first sync reads every repository. With about 1,100 of them it takes a minute and a half, much of it waiting for GitHub's rate limit. After that, `usedby sync` reads only the repositories pushed to since, and questions are answered from the index without GitHub.
+The first sync reads every repository. With about 1,100 of them it takes a minute and a half, and with 2,500 close to four minutes, much of it waiting for GitHub's rate limit. After that, `usedby sync` reads only the repositories pushed to since and the ones you could not reach before. Questions are answered from the index without GitHub.
+
+### GitHub's hourly limit
+
+Reading a repository takes one request, and GitHub allows an account 5,000 an hour. Everything that uses your account shares them: `gh`, your editor, scripts and agents. So a sync of more than 50 repositories stops before it starts reading when it would leave less than a fifth of the limit, and says when to try again. `usedby sync --force` goes on anyway, as long as there are enough requests left.
+
+`usedby sync --full` reads every repository again. You rarely need it: the release notes say when.
 
 Exit codes: `0` the project is used, `1` no repository uses it, `2` usedby could not answer.
 
@@ -60,6 +66,16 @@ For an npm package, usedby reads every `package.json`. Any other project needs a
 | `ignoreFolders` | Folder names whose copies of the file do not count, such as `fixtures`.                           |
 
 Changing a definition makes the next sync read every repository again. A definition wins over an npm package with the same name: ask for the package with `npm:<name>`.
+
+## Leaving organizations out
+
+Name the organizations and accounts you do not need in `~/.config/usedby/config.json`, next to `projects`, and the next sync leaves their repositories out of the index:
+
+```json
+{ "ignoreOrgs": ["acme"] }
+```
+
+Answers do not mention them. Take a name off the list and the next sync reads its repositories again.
 
 ## Limits
 
