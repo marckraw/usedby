@@ -105,10 +105,13 @@ test('arguments', () => {
     project: 'zod',
     refresh: false,
   });
-  assert.deepEqual(parseCommand(['sync', '--full']), { full: true, kind: 'sync' });
+  assert.deepEqual(parseCommand(['sync', '--full']), { force: false, full: true, kind: 'sync' });
+  assert.deepEqual(parseCommand(['sync', '--force']), { force: true, full: false, kind: 'sync' });
   assert.deepEqual(parseCommand([]), { kind: 'help' });
   assert.throws(() => parseCommand(['zod', 'react']), /expected one project/);
-  assert.throws(() => parseCommand(['zod', '--full']), /belongs to/);
+  assert.throws(() => parseCommand(['zod', '--full']), /--full belongs to/);
+  assert.throws(() => parseCommand(['zod', '--refresh', '--force']), /--force belongs to/);
+  assert.throws(() => parseCommand(['problems', '--force']), /does not take that option/);
   const filtered = parseCommand(['zod', '--org', 'acme', '--org=@me']);
   assert.deepEqual(filtered.kind === 'find' && filtered.orgs, ['acme', '@me']);
   assert.throws(() => parseCommand(['sync', '--json']), /does not take/);
