@@ -27,7 +27,12 @@ export const formatAge = (since: Date, now: Date): string => {
 export const describeOrgs = (orgs: ReadonlyArray<string>): string =>
   orgs.length === 0 ? '' : ` in ${orgs.map(printable).join(', ')}`;
 
-const formatTable = (rows: ReadonlyArray<ReadonlyArray<string>>): string => {
+const WIDEST_CELL = 120;
+
+const formatTable = (table: ReadonlyArray<ReadonlyArray<string>>): string => {
+  const rows = table.map((row) =>
+    row.map((cell) => (cell.length > WIDEST_CELL ? `${cell.slice(0, WIDEST_CELL - 1)}…` : cell)),
+  );
   const widths = (rows[0] ?? []).map((_, column) =>
     Math.max(...rows.map((row) => row[column]?.length ?? 0)),
   );
@@ -91,7 +96,9 @@ export const formatUsages = (
 ): string => {
   const repos = new Set(usages.map(({ repo }) => repo)).size;
   const rows = toRows(usages);
-  const versions = Map.groupBy(rows, ([, version]) => version ?? UNDECLARED);
+  const versions = Map.groupBy(rows, ([, version]) =>
+    (version ?? UNDECLARED).slice(0, WIDEST_CELL),
+  );
   return [
     `${printable(project)} is used by ${plural(repos, 'repository', 'repositories')}${describeOrgs(orgs)}.`,
     '',
