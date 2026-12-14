@@ -175,9 +175,10 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
         response,
         200,
         JSON.stringify({
-          tree: Object.keys(repo.files).map((path) => ({
+          tree: Object.entries(repo.files).map(([path, text]) => ({
             path,
             sha: `sha:${repo.name}|${path}`,
+            size: text.length,
             type: 'blob',
           })),
           truncated: false,

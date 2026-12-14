@@ -11,13 +11,21 @@ const BLOBS_PER_QUERY = 50;
 const IDS_PER_QUERY = 100;
 /** With this many unreadable files, the problem is not in the files. */
 const MOST_FAILED_BLOBS = 25;
+/** What one repository's files may add up to. The 9,000 package.json of DefinitelyTyped have 4.4 MB. */
+const MOST_MB_PER_REPO = 20;
 const REPOS_PER_PAGE = 100;
 
 type ListedRepo = Omit<IndexedRepo, 'npm' | 'uses' | 'warnings'>;
 
+interface TreeFile {
+  /** Content hash. */
+  sha: string;
+  /** In bytes. */
+  size: number;
+}
+
 interface Tree {
-  /** Content hash by path. */
-  files: Map<string, string>;
+  files: Map<string, TreeFile>;
   truncated: boolean;
 }
 
@@ -192,12 +200,19 @@ const listById = async (
 };
 
 const treeSchema = z.object({
-  tree: z.array(z.object({ path: z.string(), sha: z.string().nullish(), type: z.string() })),
+  tree: z.array(
+    z.object({
+      path: z.string(),
+      sha: z.string().nullish(),
+      size: z.number().optional(),
+      type: z.string(),
+    }),
+  ),
   truncated: z.boolean(),
 });
 
 const readTree = async (github: GitHub, repo: ListedRepo): Promise<Tree> => {
-  const files = new Map<string, string>();
+  const files = new Map<string, TreeFile>();
   if (repo.branch === '') {
     return { files, truncated: false };
   }
@@ -206,9 +221,9 @@ const readTree = async (github: GitHub, repo: ListedRepo): Promise<Tree> => {
       `repos/${repo.name}/git/trees/${encodeURIComponent(repo.branch)}?recursive=1`,
       treeSchema,
     );
-    for (const { path, sha, type } of body.tree) {
+    for (const { path, sha, size, type } of body.tree) {
       if (type === 'blob' && sha) {
-        files.set(path, sha);
+        files.set(path, { sha, size: size ?? 0 });
       }
     }
     return { files, truncated: body.truncated };
@@ -219,6 +234,30 @@ const readTree = async (github: GitHub, repo: ListedRepo): Promise<Tree> => {
     }
     throw error;
   }
+};
+
+/**
+ * The hashes of the files to read, by path, and how many are left out because all of them together
+ * are too large to hold. The smallest go first, so a huge one does not take the place of the rest.
+ */
+const chooseFiles = (
+  definitions: Definitions,
+  { files }: Tree,
+): { chosen: Map<string, string>; leftOut: number } => {
+  const wanted = [...wantedPaths(definitions, [...files.keys()])].flatMap((path) => {
+    const file = files.get(path);
+    return file === undefined ? [] : [{ path, ...file }];
+  });
+  const chosen = new Map<string, string>();
+  let bytes = 0;
+  for (const { path, sha, size } of wanted.toSorted((a, b) => a.size - b.size)) {
+    bytes += size;
+    if (bytes > MOST_MB_PER_REPO * 1_000_000) {
+      break;
+    }
+    chosen.set(path, sha);
+  }
+  return { chosen, leftOut: wanted.length - chosen.size };
 };
 
 const blobSchema = z.object({
@@ -366,14 +405,13 @@ export const sync = async ({
     }),
   );
 
+  const choices = new Map(
+    [...trees].map(([name, tree]) => [name, chooseFiles(definitions, tree)] as const),
+  );
   const blobs = new Map<string, Blob>();
   for (const repo of changed) {
-    const tree = trees.get(repo.name);
-    for (const path of wantedPaths(definitions, [...(tree?.files.keys() ?? [])])) {
-      const sha = tree?.files.get(path);
-      if (sha !== undefined) {
-        blobs.set(sha, { repoId: repo.id, sha });
-      }
+    for (const sha of choices.get(repo.name)?.chosen.values() ?? []) {
+      blobs.set(sha, { repoId: repo.id, sha });
     }
   }
   let blobsRead = 0;
@@ -385,12 +423,13 @@ export const sync = async ({
   const fresh = new Map<string, IndexedRepo>();
   for (const repo of changed) {
     const tree = trees.get(repo.name);
-    if (tree === undefined) {
+    const choice = choices.get(repo.name);
+    if (tree === undefined || choice === undefined) {
       continue;
     }
     const paths = [...tree.files.keys()];
-    const failure = [...wantedPaths(definitions, paths)]
-      .map((path) => ({ path, reason: failed.get(tree.files.get(path) ?? '') }))
+    const failure = [...choice.chosen]
+      .map(([path, sha]) => ({ path, reason: failed.get(sha) }))
       .find(({ reason }) => reason !== undefined);
     if (failure !== undefined) {
       unread.set(repo.name, `${failure.path}: ${failure.reason}`);
@@ -398,8 +437,13 @@ export const sync = async ({
     }
     const contents = new Map<string, string>();
     const warnings = tree.truncated ? ['GitHub cut the file list short'] : [];
-    for (const path of wantedPaths(definitions, paths)) {
-      const text = texts.get(tree.files.get(path) ?? '');
+    if (choice.leftOut > 0) {
+      warnings.push(
+        `${choice.leftOut} of its dependency files were not read: together they are over ${MOST_MB_PER_REPO} MB`,
+      );
+    }
+    for (const [path, sha] of choice.chosen) {
+      const text = texts.get(sha);
       if (text === undefined) {
         warnings.push(`${path} could not be read`);
       } else {
