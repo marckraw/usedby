@@ -35,6 +35,8 @@ The first sync reads every repository. With about 1,100 of them it takes a minut
 
 Exit codes: `0` the project is used, `1` no repository uses it, `2` usedby could not answer.
 
+A script should also look at `complete` in the JSON. It is `false` when something is missing: `hiddenOrgs`, `unread` and `partial` say what. `syncedAt` says how old the answer is.
+
 ## Projects that are not npm packages
 
 For an npm package, usedby reads every `package.json`. Any other project needs a definition: the file that shows a repository uses it, and where the version is. [Chaperone](https://github.com/marckraw/chaperone-cli) is built in. Add your own in `~/.config/usedby/config.json`:

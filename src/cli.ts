@@ -98,7 +98,12 @@ const run = async (command: Command): Promise<number> => {
       if (json) {
         print(
           printableJson({
+            complete: describeGaps(index).length === 0,
             hiddenOrgs: index.hiddenOrgs ?? [],
+            login: index.login,
+            partial: index.repos.flatMap(({ name, warnings }) =>
+              warnings.length > 0 ? [{ name, warnings }] : [],
+            ),
             project,
             syncedAt: index.syncedAt,
             unread: index.unread,
