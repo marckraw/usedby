@@ -16,12 +16,18 @@ export interface Usage {
 
 const NPM_PREFIX = 'npm:';
 const OWN_ACCOUNT = '@me';
+const SSO_HELP =
+  'https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on';
 
 /** The names --org stands for: `@me` is the account the index was read with. */
 export const resolveOrgs = (index: Index, orgs: ReadonlyArray<string>): Array<string> =>
   orgs.map((org) => (org === OWN_ACCOUNT ? index.login : org));
 
 const ownerOf = (repo: string): string => repo.slice(0, repo.indexOf('/'));
+
+/** Why these organizations are missing, and what to do about it. */
+export const explainHidden = (orgs: ReadonlyArray<string>): string =>
+  `${orgs.join(', ')}: no repositories, because your token is not authorized for the organization's single sign-on. See ${SSO_HELP}`;
 
 /**
  * The index with only the repositories of these organizations or accounts, in any letter case; all
@@ -41,6 +47,10 @@ export const limitToOrgs = (index: Index, orgs: ReadonlyArray<string>): Index =>
   );
   const wanted = new Set(orgs.map((org) => org.toLowerCase()));
   const unknown = [...wanted].filter((org) => !known.has(org));
+  const hidden = (index.hiddenOrgs ?? []).filter((org) => wanted.has(org.toLowerCase()));
+  if (hidden.length > 0) {
+    throw new UserError(explainHidden(hidden));
+  }
   if (unknown.length > 0) {
     throw new UserError(
       `no repositories of ${unknown.join(', ')} in the index. It has: ${[...known.values()].toSorted((a, b) => a.localeCompare(b)).join(', ')}`,
@@ -50,6 +60,7 @@ export const limitToOrgs = (index: Index, orgs: ReadonlyArray<string>): Index =>
   const isWanted = ({ name }: { name: string }): boolean => wanted.has(ownerOf(name).toLowerCase());
   return {
     ...index,
+    hiddenOrgs: [],
     repos: index.repos.filter(isWanted),
     unread: index.unread.filter(isWanted),
   };

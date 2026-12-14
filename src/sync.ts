@@ -90,8 +90,23 @@ const chunk = <T>(items: ReadonlyArray<T>, size: number): Array<Array<T>> =>
 export const lastPage = (link: string | null): number =>
   Number(/[?&]page=(\d+)[^>]*>;\s*rel="last"/.exec(link ?? '')?.[1] ?? 1);
 
+const readOrgName = async (github: GitHub, id: string): Promise<string> => {
+  try {
+    const { body } = await github.rest(`organizations/${id}`, z.object({ login: z.string() }));
+    return body.login;
+  } catch (error) {
+    if (error instanceof GitHubError) {
+      return `organization ${id}`;
+    }
+    throw error;
+  }
+};
+
 /** Asks for as many pages as the last sync had at once, and for any more when the first page names them. */
-const listWithRest = async (github: GitHub, expected: number): Promise<Array<ListedRepo>> => {
+const listWithRest = async (
+  github: GitHub,
+  expected: number,
+): Promise<{ hiddenOrgs: Array<string>; listed: Array<ListedRepo> }> => {
   const readPages = (from: number, to: number) =>
     Promise.all(
       Array.from({ length: Math.max(0, to - from + 1) }, (_, index) =>
@@ -104,7 +119,12 @@ const listWithRest = async (github: GitHub, expected: number): Promise<Array<Lis
   const guess = Math.max(1, Math.ceil(expected / REPOS_PER_PAGE));
   const pages = await readPages(1, guess);
   const more = await readPages(guess + 1, lastPage(pages[0]?.link ?? null));
-  return [...pages, ...more].flatMap(({ body }) => body);
+  const all = [...pages, ...more];
+  const hidden = new Set(all.flatMap(({ hiddenOrgIds }) => hiddenOrgIds));
+  return {
+    hiddenOrgs: await Promise.all([...hidden].map((id) => readOrgName(github, id))),
+    listed: all.flatMap(({ body }) => body),
+  };
 };
 
 const idPageSchema = z.object({
@@ -144,8 +164,12 @@ const listIdsWithGraphql = async (github: GitHub): Promise<Map<string, string>> 
   }
 };
 
-/** The repositories with these ids that still exist and can be seen. */
-const listById = async (github: GitHub, ids: ReadonlyArray<string>): Promise<Array<ListedRepo>> => {
+/** The repositories with these ids that still exist, and the ids GitHub refuses this token. */
+const listById = async (
+  github: GitHub,
+  ids: ReadonlyArray<string>,
+): Promise<{ refused: Set<string>; repos: Array<ListedRepo> }> => {
+  const refused = new Set<string>();
   const batches = await Promise.all(
     chunk(ids, IDS_PER_QUERY).map(async (batch) => {
       const { data, errors } = await github.graphql(
@@ -153,14 +177,18 @@ const listById = async (github: GitHub, ids: ReadonlyArray<string>): Promise<Arr
         { ids: batch },
         z.object({ nodes: z.array(graphqlRepoSchema.nullable()) }),
       );
-      const problem = errors.find((type) => type !== 'NOT_FOUND');
-      if (problem !== undefined) {
-        throw new UserError(`GitHub could not list every repository: ${problem}`);
+      for (const { item, type } of errors) {
+        const id = batch[item ?? -1];
+        if (type === 'FORBIDDEN' && id !== undefined) {
+          refused.add(id);
+        } else if (type !== 'NOT_FOUND') {
+          throw new UserError(`GitHub could not list every repository: ${type}`);
+        }
       }
       return data.nodes;
     }),
   );
-  return batches.flat().flatMap((repo) => (repo === null ? [] : [repo]));
+  return { refused, repos: batches.flat().flatMap((repo) => (repo === null ? [] : [repo])) };
 };
 
 const treeSchema = z.object({
@@ -275,7 +303,7 @@ export const sync = async ({
 }: SyncOptions): Promise<{ index: Index; stats: SyncStats }> => {
   onProgress('Listing repositories');
   const definitionsHash = hashDefinitions(definitions);
-  const [{ body: user }, listed] = await Promise.all([
+  const [{ body: user }, { hiddenOrgs, listed }] = await Promise.all([
     github.rest('user', z.object({ login: z.string() })),
     listWithRest(github, previous?.repos.length ?? 0),
   ]);
@@ -287,16 +315,19 @@ export const sync = async ({
     ? await listIdsWithGraphql(github)
     : new Map(base.repos.map(({ id, name }) => [name, id] as const));
   const names = new Set(listed.map(({ name }) => name));
-  const others = await listById(
+  const { refused, repos: others } = await listById(
     github,
     [...ids].flatMap(([name, id]) => (names.has(name) ? [] : [id])),
   );
   // A renamed repository is in both lists, with the same name by now.
-  const repos = [...listed, ...others.filter(({ name }) => !names.has(name))];
+  const found = [...listed, ...others.filter(({ name }) => !names.has(name))];
+  // GitHub has them, but not for this token: what is known of them stays.
+  const kept = (base?.repos ?? []).filter(({ id }) => refused.has(id));
+  const repos = [...found, ...kept];
 
   const before = new Map((base?.repos ?? []).map((repo) => [repo.name, repo]));
   const retry = new Set((base?.unread ?? []).map(({ name }) => name));
-  const changed = repos.filter((repo) => {
+  const changed = found.filter((repo) => {
     const old = before.get(repo.name);
     return (
       readAll ||
@@ -307,7 +338,11 @@ export const sync = async ({
     );
   });
 
-  const unread = new Map<string, string>();
+  const unread = new Map<string, string>(
+    [...ids].flatMap(([name, id]) =>
+      refused.has(id) ? [[name, 'GitHub refuses this token (single sign-on)'] as const] : [],
+    ),
+  );
   const trees = new Map<string, Tree>();
   let treesRead = 0;
   await Promise.all(
@@ -388,6 +423,7 @@ export const sync = async ({
   return {
     index: {
       definitions: definitionsHash,
+      hiddenOrgs,
       login: user.login,
       repos: records.toSorted((a, b) => a.name.localeCompare(b.name)),
       schema: 1,

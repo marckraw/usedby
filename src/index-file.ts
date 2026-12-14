@@ -37,6 +37,8 @@ const repoSchema = z.object({
 const indexSchema = z.object({
   /** The project definitions the index was built with. */
   definitions: z.string(),
+  /** Organizations whose repositories are missing: the token is not authorized for their single sign-on. */
+  hiddenOrgs: z.array(z.string()).optional(),
   login: z.string(),
   repos: z.array(repoSchema),
   schema: z.literal(1),

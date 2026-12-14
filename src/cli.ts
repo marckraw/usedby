@@ -96,7 +96,15 @@ const run = async (command: Command): Promise<number> => {
       const index = limitToOrgs(all, orgs);
       const usages = findUsages(index, project, new Set(definitions.keys()));
       if (json) {
-        print(printableJson({ project, syncedAt: index.syncedAt, unread: index.unread, usages }));
+        print(
+          printableJson({
+            hiddenOrgs: index.hiddenOrgs ?? [],
+            project,
+            syncedAt: index.syncedAt,
+            unread: index.unread,
+            usages,
+          }),
+        );
       } else {
         print(
           usages.length === 0

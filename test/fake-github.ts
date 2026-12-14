@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { z } from 'zod';
 
 export interface FakeRepo {
+  /** Answer a lookup by id with FORBIDDEN, as for an organization's single sign-on. */
+  refused?: boolean;
   archived?: boolean;
   /** Listed by GraphQL only, as GitHub does for forks in other people's accounts. */
   graphqlOnly?: boolean;
@@ -59,7 +61,7 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
     if (query.includes('nodes(')) {
       const nodes = (variables.ids ?? []).map((id) => {
         const repo = find(id);
-        return repo === undefined
+        return repo === undefined || repo.refused === true
           ? null
           : {
               defaultBranchRef: { name: 'main' },
@@ -73,7 +75,20 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
       });
       return JSON.stringify({
         data: { nodes },
-        errors: nodes.includes(null) ? [{ message: 'gone', type: 'NOT_FOUND' }] : undefined,
+        errors: nodes.flatMap((node, index) =>
+          node === null
+            ? [
+                {
+                  message: 'no',
+                  path: ['nodes', index],
+                  type:
+                    find(variables.ids?.[index] ?? '')?.refused === true
+                      ? 'FORBIDDEN'
+                      : 'NOT_FOUND',
+                },
+              ]
+            : [],
+        ),
       });
     }
     const blobs = [...query.matchAll(/(b\d+): node\(id: "id:([^"]+)"\).*?oid: "sha:([^"]+)"/g)];
@@ -92,6 +107,9 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
     }
     return JSON.stringify({ data });
   };
+
+  /** Ids of the organizations that single sign-on hides, as in GitHub's header: "21,22". */
+  const sso = { hiddenOrgs: '' };
 
   const server = createServer((request, response) => {
     void (async () => {
@@ -126,10 +144,19 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
               pushed_at: repo.pushedAt,
             })),
           ),
-          pages > 1
-            ? { link: `<http://fake/user/repos?per_page=2&page=${pages}>; rel="last"` }
-            : {},
+          {
+            ...(pages > 1 && {
+              link: `<http://fake/user/repos?per_page=2&page=${pages}>; rel="last"`,
+            }),
+            ...(sso.hiddenOrgs !== '' && {
+              'x-github-sso': `partial-results; organizations=${sso.hiddenOrgs}`,
+            }),
+          },
         );
+        return;
+      }
+      if (url.pathname === '/organizations/21') {
+        send(response, 200, '{"login":"Acme"}');
         return;
       }
       if (url.pathname === '/graphql') {
@@ -171,6 +198,7 @@ export const startFakeGitHub = async (repos: Array<FakeRepo>) => {
       server.close();
     },
     requests,
+    sso,
     state,
     url: `http://127.0.0.1:${port}`,
   };

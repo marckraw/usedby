@@ -35,12 +35,14 @@ export type GraphqlVariables = Readonly<Record<string, string | ReadonlyArray<st
 
 export interface GraphqlResult<T> {
   data: T;
-  /** The types of the errors GitHub returned next to the data, such as NOT_FOUND. */
-  errors: Array<string>;
+  /** The errors GitHub returned next to the data: their type, such as NOT_FOUND, and the item they are about. */
+  errors: Array<{ item: number | null; type: string }>;
 }
 
 export interface RestResult<T> {
   body: T;
+  /** Organizations left out of the answer, because the token is not authorized for their single sign-on. */
+  hiddenOrgIds: Array<string>;
   link: string | null;
 }
 
@@ -58,7 +60,15 @@ export const cleanToken = (token: string): string => {
 const errorBodySchema = z.object({ message: z.string() });
 
 const graphqlErrorsSchema = z.object({
-  errors: z.array(z.object({ message: z.string(), type: z.string().optional() })).optional(),
+  errors: z
+    .array(
+      z.object({
+        message: z.string(),
+        path: z.array(z.union([z.string(), z.number()])).optional(),
+        type: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 /** The token the environment names, or the one the GitHub CLI is signed in with. */
@@ -82,6 +92,10 @@ export const findToken = async (timeout = GH_TIMEOUT_MS): Promise<string> => {
   }
   throw new UserError('no GitHub token: run "gh auth login", or set GH_TOKEN');
 };
+
+/** The organizations an X-GitHub-SSO header says were left out. */
+export const hiddenOrgIds = (header: string | null): Array<string> =>
+  /^partial-results;\s*organizations=([\d,]+)/.exec(header ?? '')?.[1]?.split(',') ?? [];
 
 /** How long GitHub asks to wait, or null when the response is not about a rate limit. */
 export const rateLimitWait = (status: number, headers: Headers, now: number): number | null => {
@@ -152,7 +166,7 @@ export const createGitHub = (
   const send = async (
     path: string,
     init: RequestInit,
-  ): Promise<{ link: string | null; text: string }> => {
+  ): Promise<{ link: string | null; sso: string | null; text: string }> => {
     for (let attempt = 1; ; attempt += 1) {
       let response: Response;
       let text: string;
@@ -173,7 +187,11 @@ export const createGitHub = (
       }
 
       if (response.ok) {
-        return { link: response.headers.get('link'), text };
+        return {
+          link: response.headers.get('link'),
+          sso: response.headers.get('x-github-sso'),
+          text,
+        };
       }
       if (response.status === 401) {
         throw new UserError('GitHub refused the token: run "gh auth login", or check GH_TOKEN');
@@ -214,13 +232,20 @@ export const createGitHub = (
         }
         return {
           data: result.data.data,
-          errors: errors.map(({ message, type }) => type ?? message),
+          errors: errors.map(({ message, path, type }) => ({
+            item: path?.find((part) => typeof part === 'number') ?? null,
+            type: type ?? message,
+          })),
         };
       }),
     rest: (path, body) =>
       rest(async () => {
-        const { link, text } = await send(path, {});
-        return { body: parseText(text, body, path.split('?')[0] ?? path), link };
+        const { link, sso, text } = await send(path, {});
+        return {
+          body: parseText(text, body, path.split('?')[0] ?? path),
+          hiddenOrgIds: hiddenOrgIds(sso),
+          link,
+        };
       }),
   };
 };

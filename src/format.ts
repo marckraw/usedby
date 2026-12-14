@@ -1,4 +1,5 @@
 import type { Index } from './index-file.ts';
+import { explainHidden } from './query.ts';
 import type { Usage } from './query.ts';
 
 const UNDECLARED = 'not declared';
@@ -84,6 +85,10 @@ export const describeAge = (index: Index, orgs: ReadonlyArray<string>, now: Date
 /** What is missing from the answer, one line for each kind of gap. */
 export const describeGaps = (index: Index): Array<string> => {
   const lines: Array<string> = [];
+  const hidden = index.hiddenOrgs ?? [];
+  if (hidden.length > 0) {
+    lines.push(`Missing from this answer: ${printable(explainHidden(hidden))}`);
+  }
   if (index.unread.length > 0) {
     lines.push(
       `${plural(index.unread.length, 'repository', 'repositories')} could not be read, so this may be out of date for: ${index.unread.map(({ name }) => printable(name)).join(', ')}`,
@@ -119,6 +124,7 @@ export const formatUsages = (
 
 export const formatProblems = (index: Index): string => {
   const problems = [
+    ...(index.hiddenOrgs ?? []).map((org) => [org, explainHidden([org])]),
     ...index.unread.map(({ name, reason }) => [name, `could not be read: ${reason}`]),
     ...index.repos.flatMap(({ name, warnings }) => warnings.map((warning) => [name, warning])),
   ];
