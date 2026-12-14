@@ -55,6 +55,12 @@ test('the command: sync, then answer from the index alone', async (t) => {
   assert.match(used.stdout, /used by 1 repository\./);
   assert.match(used.stdout, /ada\/one +0\.12\.0 +\.chaperone\.json +2026-12-01/);
 
+  const mine = await run('chaperone', '--org', '@me');
+  assert.match(mine.stdout, /used by 1 repository in ada\./);
+  const typo = await run('chaperone', '--org', 'adda');
+  assert.equal(typo.code, 2);
+  assert.match(typo.stderr, /no repositories of adda/);
+
   assert.equal((await run('left-pad')).code, 1);
   const json = await run('left-pad', '--json');
   assert.match(json.stdout, /"usages": \[\]/);
