@@ -18,7 +18,7 @@ It covers your own repositories, your organizations' and the ones you collaborat
 
 ## Use
 
-You need Node 26 or later, and to be signed in with the [GitHub CLI](https://cli.github.com) (`gh auth login`) or have a token in `GH_TOKEN`.
+You need Node 24.14 or later, and to be signed in with the [GitHub CLI](https://cli.github.com) (`gh auth login`) or have a token in `GH_TOKEN`.
 
 ```sh
 usedby sync              # Read your repositories into a local index
