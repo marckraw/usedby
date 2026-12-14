@@ -3,7 +3,8 @@ name: Release
 # On every push to master:
 # - with changesets waiting, opens or updates the "Version Packages" pull request;
 # - without, publishes the version in package.json if npm does not have it yet.
-# npm trusts this file by its name (npm trust list usedby): renaming it breaks publishing.
+# npm trusts this file and the environment by their names (npm trust list usedby): renaming either
+# breaks publishing.
 
 on:
   push:
@@ -83,6 +84,8 @@ jobs:
   publish:
     needs: pack
     runs-on: ubuntu-latest
+    # Open to master only. npm has to trust this environment too, or any branch could publish.
+    environment: npm
     permissions:
       contents: write
       id-token: write
