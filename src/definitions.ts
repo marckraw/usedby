@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join, matchesGlob } from 'node:path';
 import { z } from 'zod';
 import { messageOf, UserError } from './errors.ts';
+import { xdgFolder } from './xdg.ts';
 
 const patternSchema = z.string().refine((value) => {
   try {
@@ -53,7 +54,11 @@ const BUILT_IN: Readonly<Record<'chaperone', Definition>> = {
 };
 
 export const configPath = (): string =>
-  join(process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config'), 'usedby', 'config.json');
+  join(
+    xdgFolder(process.env['XDG_CONFIG_HOME'], join(homedir(), '.config')),
+    'usedby',
+    'config.json',
+  );
 
 /** The built-in definitions with the user's added; the user's win. */
 export const parseDefinitions = (text: string | null, source: string): Definitions => {

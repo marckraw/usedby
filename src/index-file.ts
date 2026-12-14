@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { messageOf, UserError } from './errors.ts';
+import { xdgFolder } from './xdg.ts';
 
 const npmManifestSchema = z.object({
   path: z.string(),
@@ -50,7 +51,7 @@ export type NpmManifest = z.infer<typeof npmManifestSchema>;
 export type ProjectUse = z.infer<typeof projectUseSchema>;
 
 export const indexPath = (): string =>
-  join(process.env['XDG_CACHE_HOME'] || join(homedir(), '.cache'), 'usedby', 'index.json');
+  join(xdgFolder(process.env['XDG_CACHE_HOME'], join(homedir(), '.cache')), 'usedby', 'index.json');
 
 /** The index, or null when there is none or another version of usedby wrote it. */
 export const readIndex = async (path = indexPath()): Promise<Index | null> => {
