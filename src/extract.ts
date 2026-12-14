@@ -27,8 +27,14 @@ const LONGEST_NAME = 214;
 /** Longer than any real version or range. What a repository declares can be any text at all. */
 const LONGEST_VERSION = 256;
 
-const capVersion = (version: string): string =>
-  version.length > LONGEST_VERSION ? `${version.slice(0, LONGEST_VERSION)}…` : version;
+/** A login in a URL, such as git+https://user:token@host. A bare git@ is no secret. */
+const URL_LOGIN = /:\/\/(?!git@)[^/?#\s]+@/g;
+
+/** The version as it is kept: without a login someone left in a URL, and not endless. */
+const cleanVersion = (version: string): string => {
+  const safe = version.replaceAll(URL_LOGIN, '://***@');
+  return safe.length > LONGEST_VERSION ? `${safe.slice(0, LONGEST_VERSION)}…` : safe;
+};
 
 /** Every package a package.json names, with its range. A package named twice keeps the range that installs it. */
 export const readNpmRanges = (text: string): Record<string, string> | null => {
@@ -42,7 +48,7 @@ export const readNpmRanges = (text: string): Record<string, string> | null => {
           ...json.devDependencies,
           ...json.dependencies,
         }).flatMap(([name, range]) =>
-          name.length > LONGEST_NAME ? [] : [[name, capVersion(range)]],
+          name.length > LONGEST_NAME ? [] : [[name, cleanVersion(range)]],
         ),
       );
 };
@@ -80,7 +86,7 @@ const findDeclared = (
     for (const from of candidates.includes(marker) ? [marker, ...candidates] : candidates) {
       const version = new RegExp(pattern).exec(texts.get(from) ?? '')?.[1];
       if (version !== undefined) {
-        return { from, version: capVersion(version) };
+        return { from, version: cleanVersion(version) };
       }
     }
   }
@@ -127,7 +133,7 @@ export const extract = (
           : parseJson(texts.get(path) ?? '', objectSchema)?.[definition.versionField];
       uses.push(
         typeof field === 'string'
-          ? { from: path, path, project, version: capVersion(field) }
+          ? { from: path, path, project, version: cleanVersion(field) }
           : { from: declared?.from ?? null, path, project, version: declared?.version ?? null },
       );
     }
