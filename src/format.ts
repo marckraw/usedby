@@ -7,7 +7,16 @@ const plural = (count: number, one: string, many = `${one}s`): string =>
   `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 
 /** Names, paths and versions come from other people's repositories: keep them from steering the terminal. */
-export const printable = (text: string): string => text.replaceAll(/\p{C}/gu, '?');
+export const printable = (text: string): string => text.replaceAll(/[\p{C}\p{Zl}\p{Zp}]/gu, '?');
+
+/** JSON that is also safe to look at in a terminal: the same value to any parser. */
+export const printableJson = (value: object): string =>
+  JSON.stringify(value, null, 2).replaceAll(/[\u007F-\u009F\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
+    character
+      .split('')
+      .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`)
+      .join(''),
+  );
 
 export const formatAge = (since: Date, now: Date): string => {
   const minutes = Math.floor((now.getTime() - since.getTime()) / 60_000);
@@ -65,7 +74,7 @@ const toRows = (usages: ReadonlyArray<Usage>): Array<Array<string>> => {
 
 /** How current the answer is, and how many repositories it covers. */
 export const describeAge = (index: Index, orgs: ReadonlyArray<string>, now: Date): string =>
-  `Synced ${formatAge(new Date(index.syncedAt), now)}: ${plural(index.repos.length, 'repository', 'repositories')} ${index.login} can reach${describeOrgs(orgs)}.`;
+  `Synced ${formatAge(new Date(index.syncedAt), now)}: ${plural(index.repos.length, 'repository', 'repositories')} ${printable(index.login)} can reach${describeOrgs(orgs)}.`;
 
 /** What is missing from the answer, one line for each kind of gap. */
 export const describeGaps = (index: Index): Array<string> => {
