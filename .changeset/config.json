@@ -1,0 +1,8 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config/schema.json",
+  "access": "public",
+  "baseBranch": "master",
+  "changedFilePatterns": ["src/**", "package.json", "tsconfig.build.json"],
+  "changelog": "@changesets/cli/changelog",
+  "commit": false
+}

@@ -1,1 +1,5 @@
-{ "singleQuote": true, "printWidth": 100, "ignorePatterns": ["dist/**"] }
+{
+  "singleQuote": true,
+  "printWidth": 100,
+  "ignorePatterns": ["dist/**", ".changeset/*.md", "CHANGELOG.md"]
+}

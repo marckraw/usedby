@@ -74,6 +74,12 @@ npm run dev -- zod
 
 Linting uses [Cloudflare's Oxlint config](https://github.com/cloudflare/oxlint-config). [docs/speed-analysis.md](docs/speed-analysis.md) has the measurements behind the design.
 
+### Releases
+
+1. A change to the package comes with a changeset: run `npx changeset`, pick patch, minor or major, and describe the change for the people who use it. `npx changeset --empty` is for a change that needs no release.
+2. Merged changesets gather in a "Version Packages" pull request.
+3. Merging that pull request publishes to npm and creates the GitHub release.
+
 ## License
 
 MIT
