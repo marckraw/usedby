@@ -22,17 +22,29 @@ const parseJson = <T>(text: string, schema: z.ZodType<T>): T | null => {
   }
 };
 
+/** npm's own limit for a package name. */
+const LONGEST_NAME = 214;
+/** Longer than any real version or range. What a repository declares can be any text at all. */
+const LONGEST_VERSION = 256;
+
+const capVersion = (version: string): string =>
+  version.length > LONGEST_VERSION ? `${version.slice(0, LONGEST_VERSION)}…` : version;
+
 /** Every package a package.json names, with its range. A package named twice keeps the range that installs it. */
 export const readNpmRanges = (text: string): Record<string, string> | null => {
   const json = parseJson(text, packageSchema);
   return json === null
     ? null
-    : {
-        ...json.peerDependencies,
-        ...json.optionalDependencies,
-        ...json.devDependencies,
-        ...json.dependencies,
-      };
+    : Object.fromEntries(
+        Object.entries({
+          ...json.peerDependencies,
+          ...json.optionalDependencies,
+          ...json.devDependencies,
+          ...json.dependencies,
+        }).flatMap(([name, range]) =>
+          name.length > LONGEST_NAME ? [] : [[name, capVersion(range)]],
+        ),
+      );
 };
 
 /** The paths whose text {@link extract} needs, given every path in the repository. */
@@ -68,7 +80,7 @@ const findDeclared = (
     for (const from of candidates.includes(marker) ? [marker, ...candidates] : candidates) {
       const version = new RegExp(pattern).exec(texts.get(from) ?? '')?.[1];
       if (version !== undefined) {
-        return { from, version };
+        return { from, version: capVersion(version) };
       }
     }
   }
@@ -115,7 +127,7 @@ export const extract = (
           : parseJson(texts.get(path) ?? '', objectSchema)?.[definition.versionField];
       uses.push(
         typeof field === 'string'
-          ? { from: path, path, project, version: field }
+          ? { from: path, path, project, version: capVersion(field) }
           : { from: declared?.from ?? null, path, project, version: declared?.version ?? null },
       );
     }
