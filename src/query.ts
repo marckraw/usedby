@@ -1,3 +1,4 @@
+import { UserError } from './errors.ts';
 import type { Index, IndexedRepo } from './index-file.ts';
 
 export interface Usage {
@@ -14,6 +15,45 @@ export interface Usage {
 }
 
 const NPM_PREFIX = 'npm:';
+const OWN_ACCOUNT = '@me';
+
+/** The names --org stands for: `@me` is the account the index was read with. */
+export const resolveOrgs = (index: Index, orgs: ReadonlyArray<string>): Array<string> =>
+  orgs.map((org) => (org === OWN_ACCOUNT ? index.login : org));
+
+const ownerOf = (repo: string): string => repo.slice(0, repo.indexOf('/'));
+
+/**
+ * The index with only the repositories of these organizations or accounts, in any letter case; all
+ * of them when none is named. A name that owns nothing in the index is refused: answering "nobody
+ * uses it" to a typo would be wrong.
+ */
+export const limitToOrgs = (index: Index, orgs: ReadonlyArray<string>): Index => {
+  if (orgs.length === 0) {
+    return index;
+  }
+
+  const known = new Map(
+    [...index.repos, ...index.unread].map(({ name }) => [
+      ownerOf(name).toLowerCase(),
+      ownerOf(name),
+    ]),
+  );
+  const wanted = new Set(orgs.map((org) => org.toLowerCase()));
+  const unknown = [...wanted].filter((org) => !known.has(org));
+  if (unknown.length > 0) {
+    throw new UserError(
+      `no repositories of ${unknown.join(', ')} in the index. It has: ${[...known.values()].toSorted((a, b) => a.localeCompare(b)).join(', ')}`,
+    );
+  }
+
+  const isWanted = ({ name }: { name: string }): boolean => wanted.has(ownerOf(name).toLowerCase());
+  return {
+    ...index,
+    repos: index.repos.filter(isWanted),
+    unread: index.unread.filter(isWanted),
+  };
+};
 
 const numbers = (version: string | null): Array<number> =>
   /\d+(?:\.\d+)*/

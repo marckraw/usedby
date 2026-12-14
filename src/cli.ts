@@ -6,10 +6,17 @@ import type { Command } from './args.ts';
 import { loadDefinitions } from './definitions.ts';
 import type { Definitions } from './definitions.ts';
 import { UserError } from './errors.ts';
-import { describeAge, describeGaps, formatProblems, formatUsages, printable } from './format.ts';
+import {
+  describeAge,
+  describeGaps,
+  describeOrgs,
+  formatProblems,
+  formatUsages,
+  printable,
+} from './format.ts';
 import { readIndex, writeIndex } from './index-file.ts';
 import type { Index } from './index-file.ts';
-import { findUsages } from './query.ts';
+import { findUsages, limitToOrgs, resolveOrgs } from './query.ts';
 
 const print = (text: string): void => {
   process.stdout.write(`${text}\n`);
@@ -83,7 +90,9 @@ const run = async (command: Command): Promise<number> => {
     case 'find': {
       const { json, project, refresh } = command;
       const definitions = await loadDefinitions();
-      const index = refresh ? await runSync(definitions, false) : await requireIndex();
+      const all = refresh ? await runSync(definitions, false) : await requireIndex();
+      const orgs = resolveOrgs(all, command.orgs);
+      const index = limitToOrgs(all, orgs);
       const usages = findUsages(index, project, new Set(definitions.keys()));
       if (json) {
         print(
@@ -96,10 +105,10 @@ const run = async (command: Command): Promise<number> => {
       } else {
         print(
           usages.length === 0
-            ? `No repository uses ${printable(project)}.`
-            : formatUsages(project, usages),
+            ? `No repository${describeOrgs(orgs)} uses ${printable(project)}.`
+            : formatUsages(project, orgs, usages),
         );
-        note(['', describeAge(index, new Date()), ...describeGaps(index)].join('\n'));
+        note(['', describeAge(index, orgs, new Date()), ...describeGaps(index)].join('\n'));
       }
       return usages.length === 0 ? 1 : 0;
     }

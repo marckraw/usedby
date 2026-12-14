@@ -24,6 +24,8 @@ You need Node 26 or later, and to be signed in with the [GitHub CLI](https://cli
 usedby sync              # Read your repositories into a local index
 usedby react             # Who uses an npm package
 usedby chaperone         # Who uses a defined project
+usedby zod --org acme    # Only in one organization or account; repeat --org for more
+usedby zod --org @me     # Only in your own account
 usedby zod --refresh     # Sync first, then answer
 usedby zod --json        # For scripts
 usedby problems          # What could not be read in full

@@ -7,7 +7,8 @@ import { extract, readNpmRanges, wantedPaths } from '../src/extract.ts';
 import { formatAge, printable } from '../src/format.ts';
 import { rateLimitWait } from '../src/github.ts';
 import { createLimiter } from '../src/limiter.ts';
-import { compareVersions } from '../src/query.ts';
+import type { Index } from '../src/index-file.ts';
+import { compareVersions, limitToOrgs, resolveOrgs } from '../src/query.ts';
 import { lastPage } from '../src/sync.ts';
 
 const usesIn = (files: Record<string, string>, config: string | null) => {
@@ -100,6 +101,7 @@ test('arguments', () => {
   assert.deepEqual(parseCommand(['zod']), {
     json: false,
     kind: 'find',
+    orgs: [],
     project: 'zod',
     refresh: false,
   });
@@ -107,8 +109,49 @@ test('arguments', () => {
   assert.deepEqual(parseCommand([]), { kind: 'help' });
   assert.throws(() => parseCommand(['zod', 'react']), /expected one project/);
   assert.throws(() => parseCommand(['zod', '--full']), /belongs to/);
+  const filtered = parseCommand(['zod', '--org', 'acme', '--org=@me']);
+  assert.deepEqual(filtered.kind === 'find' && filtered.orgs, ['acme', '@me']);
   assert.throws(() => parseCommand(['sync', '--json']), /does not take/);
+  assert.throws(() => parseCommand(['sync', '--org', 'acme']), /does not take/);
   assert.throws(() => parseCommand(['--nope']), /--nope/);
+});
+
+const emptyRepo = (name: string) => ({
+  archived: false,
+  branch: 'main',
+  fork: false,
+  id: name,
+  name,
+  npm: [],
+  private: true,
+  pushedAt: null,
+  uses: [],
+  warnings: [],
+});
+
+test('organizations: one, several, your own account, in any letter case', () => {
+  const index: Index = {
+    definitions: '',
+    login: 'ada',
+    repos: ['Acme/api', 'acme-labs/web', 'ada/notes'].map(emptyRepo),
+    schema: 1,
+    syncedAt: '2026-12-14T12:00:00Z',
+    unread: [
+      { name: 'Acme/broken', reason: '404' },
+      { name: 'ada/broken', reason: '404' },
+    ],
+  };
+  const names = (...orgs: Array<string>) =>
+    limitToOrgs(index, resolveOrgs(index, orgs)).repos.map(({ name }) => name);
+
+  assert.equal(limitToOrgs(index, []), index);
+  assert.deepEqual(names('acme'), ['Acme/api']);
+  assert.deepEqual(names('@me', 'ACME'), ['Acme/api', 'ada/notes']);
+  assert.deepEqual(
+    limitToOrgs(index, ['acme']).unread.map(({ name }) => name),
+    ['Acme/broken'],
+  );
+  assert.throws(() => names('acme', 'acne'), /of acne in the index\. It has: Acme, acme-labs, ada/);
 });
 
 test('versions sort newest first, undeclared last', () => {

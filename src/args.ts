@@ -2,7 +2,7 @@ import { parseArgs } from 'node:util';
 import { messageOf, UserError } from './errors.ts';
 
 export type Command =
-  | { kind: 'find'; json: boolean; project: string; refresh: boolean }
+  | { kind: 'find'; json: boolean; orgs: Array<string>; project: string; refresh: boolean }
   | { kind: 'help' }
   | { kind: 'problems' }
   | { kind: 'sync'; full: boolean }
@@ -19,6 +19,8 @@ A project is an npm package (react, @types/node) or a defined project (chaperone
 Use npm:<name> for an npm package that shares its name with a defined project or a command.
 
 Options:
+  --org <name>             Only repositories of this organization or account; repeat for more.
+                           @me is your own account
   --refresh                Sync first, then answer
   --json                   Print JSON
   --full                   With sync: read every repository again, not only the changed ones
@@ -44,6 +46,7 @@ export const parseCommand = (args: Array<string>): Command => {
           full: { default: false, type: 'boolean' },
           help: { default: false, short: 'h', type: 'boolean' },
           json: { default: false, type: 'boolean' },
+          org: { default: [], multiple: true, type: 'string' },
           refresh: { default: false, type: 'boolean' },
           version: { default: false, short: 'v', type: 'boolean' },
         },
@@ -64,7 +67,12 @@ export const parseCommand = (args: Array<string>): Command => {
     return fail(`expected one project, got ${positionals.length}`);
   }
   if (project === 'sync' || project === 'problems') {
-    if (values.json || values.refresh || (values.full && project === 'problems')) {
+    if (
+      values.json ||
+      values.refresh ||
+      values.org.length > 0 ||
+      (values.full && project === 'problems')
+    ) {
       return fail(`"usedby ${project}" does not take that option`);
     }
     return project === 'sync' ? { full: values.full, kind: 'sync' } : { kind: 'problems' };
@@ -72,5 +80,11 @@ export const parseCommand = (args: Array<string>): Command => {
   if (values.full) {
     return fail('--full belongs to "usedby sync"');
   }
-  return { json: values.json, kind: 'find', project, refresh: values.refresh };
+  return {
+    json: values.json,
+    kind: 'find',
+    orgs: values.org,
+    project,
+    refresh: values.refresh,
+  };
 };

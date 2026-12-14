@@ -23,6 +23,10 @@ export const formatAge = (since: Date, now: Date): string => {
     : `${plural(Math.floor(hours / 24), 'day')} ago`;
 };
 
+/** " in a, b", or nothing without a filter. */
+export const describeOrgs = (orgs: ReadonlyArray<string>): string =>
+  orgs.length === 0 ? '' : ` in ${orgs.map(printable).join(', ')}`;
+
 const formatTable = (rows: ReadonlyArray<ReadonlyArray<string>>): string => {
   const widths = (rows[0] ?? []).map((_, column) =>
     Math.max(...rows.map((row) => row[column]?.length ?? 0)),
@@ -59,9 +63,9 @@ const toRows = (usages: ReadonlyArray<Usage>): Array<Array<string>> => {
   });
 };
 
-/** How current the answer is. */
-export const describeAge = (index: Index, now: Date): string =>
-  `Synced ${formatAge(new Date(index.syncedAt), now)}: ${plural(index.repos.length, 'repository', 'repositories')} ${index.login} can reach.`;
+/** How current the answer is, and how many repositories it covers. */
+export const describeAge = (index: Index, orgs: ReadonlyArray<string>, now: Date): string =>
+  `Synced ${formatAge(new Date(index.syncedAt), now)}: ${plural(index.repos.length, 'repository', 'repositories')} ${index.login} can reach${describeOrgs(orgs)}.`;
 
 /** What is missing from the answer, one line for each kind of gap. */
 export const describeGaps = (index: Index): Array<string> => {
@@ -80,12 +84,16 @@ export const describeGaps = (index: Index): Array<string> => {
   return lines;
 };
 
-export const formatUsages = (project: string, usages: ReadonlyArray<Usage>): string => {
+export const formatUsages = (
+  project: string,
+  orgs: ReadonlyArray<string>,
+  usages: ReadonlyArray<Usage>,
+): string => {
   const repos = new Set(usages.map(({ repo }) => repo)).size;
   const rows = toRows(usages);
   const versions = Map.groupBy(rows, ([, version]) => version ?? UNDECLARED);
   return [
-    `${printable(project)} is used by ${plural(repos, 'repository', 'repositories')}.`,
+    `${printable(project)} is used by ${plural(repos, 'repository', 'repositories')}${describeOrgs(orgs)}.`,
     '',
     formatTable([['REPOSITORY', 'VERSION', 'SEEN IN', 'LAST PUSH', ''], ...rows]),
     '',
