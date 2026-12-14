@@ -114,9 +114,9 @@ try {
   process.exitCode = await run(parseCommand(process.argv.slice(2)));
 } catch (error) {
   process.exitCode = 2;
-  if (error instanceof UserError) {
-    note(`usedby: ${error.message.split('\n').map(printable).join('\n')}`);
-  } else {
-    throw error;
-  }
+  const text =
+    error instanceof UserError
+      ? `usedby: ${error.message}`
+      : `usedby: unexpected error. Please report it: https://github.com/marckraw/usedby/issues\n${error instanceof Error ? error.stack : String(error)}`;
+  note(text.split('\n').map(printable).join('\n'));
 }
