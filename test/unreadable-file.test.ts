@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { parseDefinitions } from '../src/definitions.ts';
 import { UserError } from '../src/errors.ts';
 import { createGitHub, GitHubError } from '../src/github.ts';
@@ -53,6 +54,11 @@ test('when GitHub gives no file at all, the sync stops instead of asking for eac
   await assert.rejects(run(server.url, null), GitHubError);
   const queries = server.requests.filter((request) => request.startsWith('graphql blobs')).length;
   assert.ok(queries < 200, `${queries} queries`);
+  // The queries already on their way: without a server they would retry for minutes.
+  for (let seen = -1; seen !== server.requests.length;) {
+    seen = server.requests.length;
+    await sleep(100);
+  }
 });
 
 test("GitHub's errors are messages for the user, not crashes", () => {
