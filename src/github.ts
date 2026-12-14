@@ -8,6 +8,8 @@ import { createLimiter } from './limiter.ts';
 const ATTEMPTS = 4;
 const LONGEST_WAIT_MS = 120_000;
 const TIMEOUT_MS = 60_000;
+/** Long enough to answer a keychain prompt. */
+const GH_TIMEOUT_MS = 30_000;
 
 /** GitHub answered, but not with what was asked for. */
 export class GitHubError extends Error {
@@ -49,17 +51,22 @@ const graphqlErrorsSchema = z.object({
 });
 
 /** The token the environment names, or the one the GitHub CLI is signed in with. */
-export const findToken = async (): Promise<string> => {
+export const findToken = async (timeout = GH_TIMEOUT_MS): Promise<string> => {
   const fromEnvironment = process.env['GH_TOKEN'] || process.env['GITHUB_TOKEN'];
   if (fromEnvironment) {
     return fromEnvironment;
   }
   try {
-    const { stdout } = await promisify(execFile)('gh', ['auth', 'token']);
+    const { stdout } = await promisify(execFile)('gh', ['auth', 'token'], { timeout });
     if (stdout.trim() !== '') {
       return stdout.trim();
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && 'killed' in error && error.killed === true) {
+      throw new UserError(
+        `the GitHub CLI gave no token within ${timeout / 1000} seconds: try "gh auth token", or set GH_TOKEN`,
+      );
+    }
     // Not installed or not signed in: the message below covers both.
   }
   throw new UserError('no GitHub token: run "gh auth login", or set GH_TOKEN');
