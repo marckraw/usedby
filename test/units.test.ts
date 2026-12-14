@@ -74,10 +74,10 @@ test('chaperone: each config counts, fixtures do not, and no version is null', (
 
 test('package.json: what is installed wins over what is only a peer', () => {
   assert.deepEqual(
-    readNpmRanges('{"devDependencies":{"a":"2"},"peerDependencies":{"a":">=1","b":"1"}}'),
+    readNpmRanges('{"devDependencies":{"a":"2"},"peerDependencies":{"a":">=1","b":"1"}}')?.ranges,
     { a: '2', b: '1' },
   );
-  assert.deepEqual(readNpmRanges('{"dependencies":[]}'), {});
+  assert.deepEqual(readNpmRanges('{"dependencies":[]}'), { malformed: true, ranges: {} });
   assert.equal(readNpmRanges('{{name}}'), null);
 });
 

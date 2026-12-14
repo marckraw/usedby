@@ -3,14 +3,13 @@ import { fallbackPaths, markerPaths, npmPaths } from './definitions.ts';
 import type { Definition, Definitions } from './definitions.ts';
 import type { NpmManifest, ProjectUse } from './index-file.ts';
 
-const rangesSchema = z.record(z.string(), z.string()).optional().catch(undefined);
-
-const packageSchema = z.object({
-  dependencies: rangesSchema,
-  devDependencies: rangesSchema,
-  optionalDependencies: rangesSchema,
-  peerDependencies: rangesSchema,
-});
+/** Where a package.json names packages. One named twice keeps the range of the last: the one that installs it. */
+const NPM_FIELDS = [
+  'peerDependencies',
+  'optionalDependencies',
+  'devDependencies',
+  'dependencies',
+] as const;
 
 const objectSchema = z.record(z.string(), z.unknown());
 
@@ -36,21 +35,32 @@ const cleanVersion = (version: string): string => {
   return safe.length > LONGEST_VERSION ? `${safe.slice(0, LONGEST_VERSION)}…` : safe;
 };
 
-/** Every package a package.json names, with its range. A package named twice keeps the range that installs it. */
-export const readNpmRanges = (text: string): Record<string, string> | null => {
-  const json = parseJson(text, packageSchema);
-  return json === null
-    ? null
-    : Object.fromEntries(
-        Object.entries({
-          ...json.peerDependencies,
-          ...json.optionalDependencies,
-          ...json.devDependencies,
-          ...json.dependencies,
-        }).flatMap(([name, range]) =>
-          name.length > LONGEST_NAME ? [] : [[name, cleanVersion(range)]],
-        ),
-      );
+interface NpmRanges {
+  /** Some of it is not a package with a version, and was left out. */
+  malformed: boolean;
+  ranges: Record<string, string>;
+}
+
+/** Every package a package.json names, with its range. A malformed one does not hide the others. */
+export const readNpmRanges = (text: string): NpmRanges | null => {
+  const json = parseJson(text, objectSchema);
+  if (json === null) {
+    return null;
+  }
+  const ranges = new Map<string, string>();
+  let malformed = false;
+  for (const field of NPM_FIELDS) {
+    const named = objectSchema.safeParse(json[field] ?? {});
+    malformed ||= !named.success;
+    for (const [name, range] of Object.entries(named.data ?? {})) {
+      if (typeof range !== 'string' || name.length > LONGEST_NAME) {
+        malformed = true;
+      } else {
+        ranges.set(name, cleanVersion(range));
+      }
+    }
+  }
+  return { malformed, ranges: Object.fromEntries(ranges) };
 };
 
 /** The paths whose text {@link extract} needs, given every path in the repository. */
@@ -98,6 +108,8 @@ export interface Extracted {
   uses: Array<ProjectUse>;
   /** Files that should name dependencies but could not be parsed. */
   invalid: Array<string>;
+  /** Files with a dependency that is not a package with a version. The others in it are in `npm`. */
+  malformed: Array<string>;
 }
 
 /** What a repository uses. `texts` holds the content of every path in {@link wantedPaths}. */
@@ -109,13 +121,19 @@ export const extract = (
   const npm: Array<NpmManifest> = [];
   const uses: Array<ProjectUse> = [];
   const invalid: Array<string> = [];
+  const malformed: Array<string> = [];
 
   for (const path of npmPaths(paths)) {
-    const ranges = readNpmRanges(texts.get(path) ?? '');
-    if (ranges === null) {
+    const read = readNpmRanges(texts.get(path) ?? '');
+    if (read === null) {
       invalid.push(path);
-    } else if (Object.keys(ranges).length > 0) {
-      npm.push({ path, ranges });
+      continue;
+    }
+    if (read.malformed) {
+      malformed.push(path);
+    }
+    if (Object.keys(read.ranges).length > 0) {
+      npm.push({ path, ranges: read.ranges });
     }
   }
 
@@ -139,5 +157,5 @@ export const extract = (
     }
   }
 
-  return { invalid, npm, uses };
+  return { invalid, malformed, npm, uses };
 };

@@ -7,7 +7,8 @@ import { formatUsages } from '../src/format.ts';
 const HUGE = '9'.repeat(500_000);
 
 test('a huge version is cut when it is read', () => {
-  const ranges = readNpmRanges(JSON.stringify({ dependencies: { [HUGE]: '1', zod: HUGE } })) ?? {};
+  const ranges =
+    readNpmRanges(JSON.stringify({ dependencies: { [HUGE]: '1', zod: HUGE } }))?.ranges ?? {};
   assert.deepEqual(Object.keys(ranges), ['zod']);
   assert.equal(ranges['zod']?.length, 257);
 
@@ -24,7 +25,7 @@ test('a huge version is cut when it is read', () => {
 
 test('an ordinary long range is kept whole', () => {
   const range = `git+ssh://git@github.com/acme/${'long-name-'.repeat(15)}.git#v1.0.0`;
-  assert.equal(readNpmRanges(JSON.stringify({ dependencies: { a: range } }))?.['a'], range);
+  assert.equal(readNpmRanges(JSON.stringify({ dependencies: { a: range } }))?.ranges['a'], range);
 });
 
 test('one huge value cannot flood the terminal', () => {

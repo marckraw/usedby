@@ -346,11 +346,14 @@ export const sync = async ({
         contents.set(path, text);
       }
     }
-    const { invalid, npm, uses } = extract(definitions, paths, contents);
+    const { invalid, malformed, npm, uses } = extract(definitions, paths, contents);
     for (const path of invalid) {
       if (contents.has(path)) {
         warnings.push(`${path} is not valid JSON`);
       }
+    }
+    for (const path of malformed) {
+      warnings.push(`${path} has a dependency that is not a name with a version`);
     }
     fresh.set(repo.name, { ...repo, npm, uses, warnings });
   }
