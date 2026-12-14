@@ -325,7 +325,13 @@ export const sync = async ({
   const kept = (base?.repos ?? []).filter(({ id }) => refused.has(id));
   const repos = [...found, ...kept];
 
-  const before = new Map((base?.repos ?? []).map((repo) => [repo.name, repo]));
+  // A new repository may have taken the name of one that is gone, whose record is not about it.
+  const idNow = new Map(repos.map(({ id, name }) => [name, id]));
+  const before = new Map(
+    (base?.repos ?? [])
+      .filter(({ id, name }) => (idNow.get(name) ?? id) === id)
+      .map((repo) => [repo.name, repo]),
+  );
   const retry = new Set((base?.unread ?? []).map(({ name }) => name));
   const changed = found.filter((repo) => {
     const old = before.get(repo.name);
