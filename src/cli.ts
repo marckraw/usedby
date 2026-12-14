@@ -13,6 +13,7 @@ import {
   formatProblems,
   formatUsages,
   printable,
+  printableJson,
 } from './format.ts';
 import { readIndex, writeIndex } from './index-file.ts';
 import type { Index } from './index-file.ts';
@@ -95,13 +96,7 @@ const run = async (command: Command): Promise<number> => {
       const index = limitToOrgs(all, orgs);
       const usages = findUsages(index, project, new Set(definitions.keys()));
       if (json) {
-        print(
-          JSON.stringify(
-            { project, syncedAt: index.syncedAt, unread: index.unread, usages },
-            null,
-            2,
-          ),
-        );
+        print(printableJson({ project, syncedAt: index.syncedAt, unread: index.unread, usages }));
       } else {
         print(
           usages.length === 0
@@ -120,7 +115,7 @@ try {
 } catch (error) {
   process.exitCode = 2;
   if (error instanceof UserError) {
-    note(`usedby: ${error.message}`);
+    note(`usedby: ${error.message.split('\n').map(printable).join('\n')}`);
   } else {
     throw error;
   }
