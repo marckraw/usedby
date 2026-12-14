@@ -91,6 +91,25 @@ export const rateLimitWait = (status: number, headers: Headers, now: number): nu
   return status === 429 ? 60_000 : null;
 };
 
+const GITHUB_API = 'https://api.github.com';
+
+/**
+ * Where requests go, and the token with them: GitHub, or a server on this machine for the tests.
+ * Anything else in GITHUB_API_URL is refused, so it cannot send the token elsewhere.
+ */
+export const checkApiUrl = (value: string | undefined): string => {
+  const origin = URL.parse(value || GITHUB_API)?.origin;
+  if (
+    origin === undefined ||
+    !(origin === GITHUB_API || /^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(origin))
+  ) {
+    throw new UserError(
+      `GITHUB_API_URL is ${JSON.stringify(value)}, but usedby only works with ${GITHUB_API}: unset it`,
+    );
+  }
+  return origin;
+};
+
 const parseText = <T>(text: string, schema: z.ZodType<T>, what: string): T => {
   let json: unknown;
   try {
@@ -110,7 +129,7 @@ const parseText = <T>(text: string, schema: z.ZodType<T>, what: string): T => {
 
 export const createGitHub = (
   token: string,
-  baseUrl = process.env['GITHUB_API_URL'] || 'https://api.github.com',
+  baseUrl = checkApiUrl(process.env['GITHUB_API_URL']),
 ): GitHub => {
   // GitHub allows 900 REST points and 2,000 GraphQL points a minute, and 100 requests at once
   // between them. Staying under leaves room for the user's other tools.
