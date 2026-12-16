@@ -128,3 +128,22 @@ test('npm must name a package', () => {
     /not valid/,
   );
 });
+
+test('a package.json in an ignored folder does not count, nor hide the real pin', async (t) => {
+  const { index } = await syncOf(t, [
+    {
+      files: {
+        '.chaperone.json': JSON.stringify({ chaperoneVersion: '0.12.0' }),
+        'test/fixtures/project/package.json': devDependencies({ 'chaperone-cli': '0.0.1' }),
+      },
+      name: 'ada/fixtures',
+      pushedAt: 'a',
+    },
+  ]);
+  assert.deepEqual(rows(index, 'chaperone'), [
+    'ada/fixtures 0.12.0 .chaperone.json .chaperone.json',
+  ]);
+  assert.deepEqual(rows(index, 'npm:chaperone-cli'), [
+    'ada/fixtures 0.0.1 test/fixtures/project/package.json test/fixtures/project/package.json',
+  ]);
+});

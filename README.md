@@ -39,7 +39,7 @@ A script should also look at `complete` in the JSON. It is `false` when somethin
 
 ## Projects that are not npm packages
 
-For an npm package, usedby reads every `package.json`. Any other project needs a definition: the file that shows a repository uses it, and where the version is. [Chaperone](https://github.com/marckraw/chaperone-cli) is built in: its `.chaperone.json`, older pins and downloads, and since 0.13 the `chaperone-cli` package. Add your own in `~/.config/usedby/config.json`:
+For an npm package, usedby reads every `package.json`. Any other project needs a definition: the file that shows a repository uses it, and where the version is. [Chaperone](https://github.com/marckraw/chaperone-cli) is built in: its `.chaperone.json`, older pins and downloads, and, since Chaperone 0.13, the `chaperone-cli` package. Add your own in `~/.config/usedby/config.json`:
 
 ```json
 {
@@ -52,15 +52,15 @@ For an npm package, usedby reads every `package.json`. Any other project needs a
 }
 ```
 
-| Field           | Meaning                                                                                           |
-| --------------- | ------------------------------------------------------------------------------------------------- |
-| `file`          | A repository uses the project when it has a file with this name, in any folder.                   |
-| `versionField`  | The top-level field of that file that holds the version, when the file is JSON.                   |
-| `fallbacks`     | Where else to look, in order: `files` is a glob, and the first group of `pattern` is the version. |
-| `ignoreFolders` | Folder names whose copies of the file do not count, such as `fixtures`.                           |
-| `npm`           | The project's npm package. A repository whose `package.json` names it shows that range instead.   |
+| Field           | Meaning                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `file`          | A repository uses the project when it has a file with this name, in any folder.                                             |
+| `versionField`  | The top-level field of that file that holds the version, when the file is JSON.                                             |
+| `fallbacks`     | Where else to look, in order: `files` is a glob, and the first group of `pattern` is the version.                           |
+| `ignoreFolders` | Folder names whose copies of the file do not count, such as `fixtures`.                                                     |
+| `npm`           | The project's npm package. In a repository where a `package.json` names it, that range is shown instead of everything else. |
 
-Changing a definition makes the next sync read every repository again, unless only `npm` changed. A definition wins over an npm package with the same name: ask for the package with `npm:<name>`.
+Changing a definition makes the next sync read every repository again, unless only `npm` changed. A definition of your own replaces the built-in one of the same name whole: to override `chaperone`, keep its `npm`. A definition wins over an npm package with the same name: ask for the package with `npm:<name>`.
 
 ## Limits
 

@@ -1,3 +1,4 @@
+import { isBelow } from './definitions.ts';
 import type { Definition, Definitions } from './definitions.ts';
 import { UserError } from './errors.ts';
 import type { Index, IndexedRepo } from './index-file.ts';
@@ -88,12 +89,21 @@ export const compareVersions = (a: string | null, b: string | null): number => {
 
 type Use = Pick<Usage, 'from' | 'path' | 'version'>;
 
-const packageUses = (repo: IndexedRepo, name: string): Array<Use> =>
+const packageUses = (
+  repo: IndexedRepo,
+  name: string,
+  ignoreFolders: ReadonlyArray<string> = [],
+): Array<Use> =>
   repo.npm.flatMap(({ path, ranges }) =>
-    Object.hasOwn(ranges, name) ? [{ from: path, path, version: ranges[name] ?? null }] : [],
+    Object.hasOwn(ranges, name) && !isBelow(path, ignoreFolders)
+      ? [{ from: path, path, version: ranges[name] ?? null }]
+      : [],
   );
 
-/** A repository that names the definition's npm package is counted by its package.json alone. */
+/**
+ * A repository that names the definition's npm package, outside its ignored folders, is counted by
+ * those package.json files alone.
+ */
 const usesIn = (
   repo: IndexedRepo,
   project: string,
@@ -105,7 +115,8 @@ const usesIn = (
       project.startsWith(NPM_PREFIX) ? project.slice(NPM_PREFIX.length) : project,
     );
   }
-  const fromPackages = definition.npm === undefined ? [] : packageUses(repo, definition.npm);
+  const fromPackages =
+    definition.npm === undefined ? [] : packageUses(repo, definition.npm, definition.ignoreFolders);
   return fromPackages.length > 0
     ? fromPackages
     : repo.uses.filter((use) => use.project === project);

@@ -25,8 +25,9 @@ const definitionSchema = z.strictObject({
   /** Folder names whose copies of the file do not count, such as test fixtures. */
   ignoreFolders: z.array(z.string()).default([]),
   /**
-   * The project's npm package. A repository whose package.json names it uses the project at that
-   * range, and the definition's other places are not read for that repository.
+   * The project's npm package. A repository where a package.json outside `ignoreFolders` names it
+   * uses the project at that range, and the definition's other places are not read for that
+   * repository at all.
    */
   npm: z.string().min(1).optional(),
 });
@@ -100,7 +101,8 @@ export const loadDefinitions = async (path = configPath()): Promise<Definitions>
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
-const isBelow = (path: string, folders: ReadonlyArray<string>): boolean =>
+/** Whether a folder on the path has one of these names. */
+export const isBelow = (path: string, folders: ReadonlyArray<string>): boolean =>
   path
     .split('/')
     .slice(0, -1)
