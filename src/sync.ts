@@ -319,9 +319,10 @@ const readBlobs = async (
   return { failed, texts };
 };
 
+/** What decides the files a sync reads. `npm` is left out: it is answered from the package.json files read anyway. */
 const hashDefinitions = (definitions: Definitions): string =>
   createHash('sha256')
-    .update(JSON.stringify([...definitions]))
+    .update(JSON.stringify([...definitions].map(([name, { npm: _npm, ...read }]) => [name, read])))
     .digest('hex')
     .slice(0, 16);
 

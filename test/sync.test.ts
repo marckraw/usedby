@@ -46,7 +46,7 @@ const threeRepos = (): Array<FakeRepo> => [
 ];
 
 const zodVersions = (index: Index) =>
-  findUsages(index, 'zod', new Set()).map(({ repo, version }) => `${repo} ${version}`);
+  findUsages(index, 'zod', new Map()).map(({ repo, version }) => `${repo} ${version}`);
 
 test('the first sync reads every page of repositories and finds nested packages', async (t) => {
   const { run } = await setUp(t, threeRepos());
@@ -125,7 +125,7 @@ test('another account or other definitions start over', async (t) => {
   const definitions = parseDefinitions('{"projects":{"readme":{"file":"README.md"}}}', 'test');
   const changed = await run(index, false, definitions);
   assert.equal(changed.stats.read, 3);
-  assert.equal(findUsages(changed.index, 'readme', new Set(['readme'])).length, 1);
+  assert.equal(findUsages(changed.index, 'readme', definitions).length, 1);
   server.state.login = 'bob';
   assert.equal((await run(index)).stats.read, 3);
 });
