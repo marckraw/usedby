@@ -94,7 +94,7 @@ const run = async (command: Command): Promise<number> => {
       const all = refresh ? await runSync(definitions, false) : await requireIndex();
       const orgs = resolveOrgs(all, command.orgs);
       const index = limitToOrgs(all, orgs);
-      const usages = findUsages(index, project, new Set(definitions.keys()));
+      const usages = findUsages(index, project, definitions);
       if (json) {
         print(
           printableJson({
