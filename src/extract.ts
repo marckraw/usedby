@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { ancestorFolders, CATALOG_FILES, CATALOG_PREFIX, createCatalogFinder } from './catalogs.ts';
+import type { CatalogLookup } from './catalogs.ts';
 import { fallbackPaths, markerPaths, npmPaths } from './definitions.ts';
 import type { Definition, Definitions } from './definitions.ts';
 import type { NpmManifest, ProjectUse } from './index-file.ts';
@@ -41,26 +43,112 @@ interface NpmRanges {
   ranges: Record<string, string>;
 }
 
-/** Every package a package.json names, with its range. A malformed one does not hide the others. */
-export const readNpmRanges = (text: string): NpmRanges | null => {
+const ALIAS_PREFIX = 'npm:';
+const PACKAGE_NAME = /^(?:@[^/@\s]+\/)?[^/@\s]+$/;
+/** Yarn's `npm:<range>`, the package itself at that range: `npm:^1.2.0`, `npm:1.2.3`. */
+const RANGE_START = /^(?:[\^~<>=*]|\d+(?:\.|$))/;
+
+/**
+ * The package a range installs, and its range. `npm:<name>@<range>` installs `<name>`; without a
+ * range, the version shown is the alias as written. Anything else is kept as written.
+ */
+const unalias = (key: string, spec: string): { name: string; range: string } => {
+  if (!spec.startsWith(ALIAS_PREFIX)) {
+    return { name: key, range: spec };
+  }
+  const target = spec.slice(ALIAS_PREFIX.length);
+  if (RANGE_START.test(target)) {
+    return { name: key, range: target };
+  }
+  const at = target.indexOf('@', 1);
+  const name = at === -1 ? target : target.slice(0, at);
+  const range = at === -1 ? '' : target.slice(at + 1);
+  return PACKAGE_NAME.test(name)
+    ? { name, range: range === '' ? spec : range }
+    : { name: key, range: spec };
+};
+
+const noCatalogs: CatalogLookup = () => undefined;
+
+/**
+ * Every package a package.json names, with its range. A malformed one does not hide the others.
+ * A `catalog:` range is looked up with `fromCatalog`, and kept as written when it gives none. A
+ * package named under its own name wins over one installed under an alias.
+ */
+export const readNpmRanges = (
+  text: string,
+  fromCatalog: CatalogLookup = noCatalogs,
+): NpmRanges | null => {
   const json = parseJson(text, objectSchema);
   if (json === null) {
     return null;
   }
   const ranges = new Map<string, string>();
+  const aliased = new Map<string, string>();
   let malformed = false;
   for (const field of NPM_FIELDS) {
     const named = objectSchema.safeParse(json[field] ?? {});
     malformed ||= !named.success;
-    for (const [name, range] of Object.entries(named.data ?? {})) {
-      if (typeof range !== 'string' || name.length > LONGEST_NAME) {
+    for (const [key, spec] of Object.entries(named.data ?? {})) {
+      if (typeof spec !== 'string' || key.length > LONGEST_NAME) {
+        malformed = true;
+        continue;
+      }
+      const resolved = spec.startsWith(CATALOG_PREFIX)
+        ? (fromCatalog(key, spec.slice(CATALOG_PREFIX.length)) ?? spec)
+        : spec;
+      const { name, range } = unalias(key, resolved);
+      if (name.length > LONGEST_NAME) {
         malformed = true;
       } else {
-        ranges.set(name, cleanVersion(range));
+        (name === key ? ranges : aliased).set(name, cleanVersion(range));
       }
     }
   }
-  return { malformed, ranges: Object.fromEntries(ranges) };
+  return { malformed, ranges: Object.fromEntries([...aliased, ...ranges]) };
+};
+
+/** Whether a package.json takes a range from a catalog. */
+const namesCatalog = (text: string): boolean => {
+  if (!text.includes(`"${CATALOG_PREFIX}`)) {
+    return false;
+  }
+  const json = parseJson(text, objectSchema) ?? {};
+  return NPM_FIELDS.some((field) => {
+    const named = json[field];
+    return (
+      typeof named === 'object' &&
+      named !== null &&
+      Object.values(named).some(
+        (spec) => typeof spec === 'string' && spec.startsWith(CATALOG_PREFIX),
+      )
+    );
+  });
+};
+
+/**
+ * The catalog files to read, given the package.json files read: only those in a folder above a
+ * package.json that names a catalog. Most repositories have none.
+ */
+export const catalogPaths = (
+  paths: ReadonlyArray<string>,
+  texts: ReadonlyMap<string, string>,
+): Set<string> => {
+  const inTree = new Set(paths);
+  const wanted = new Set<string>();
+  for (const path of npmPaths(paths)) {
+    if (!namesCatalog(texts.get(path) ?? '')) {
+      continue;
+    }
+    for (const folder of ancestorFolders(path)) {
+      for (const file of CATALOG_FILES) {
+        if (inTree.has(folder + file)) {
+          wanted.add(folder + file);
+        }
+      }
+    }
+  }
+  return wanted;
 };
 
 /** The paths whose text {@link extract} needs, given every path in the repository. */
@@ -127,7 +215,10 @@ export interface Extracted {
   malformed: Array<string>;
 }
 
-/** What a repository uses. `texts` holds the content of every path in {@link wantedPaths}. */
+/**
+ * What a repository uses. `texts` holds the content of every path in {@link wantedPaths}, and of
+ * those in {@link catalogPaths}.
+ */
 export const extract = (
   definitions: Definitions,
   paths: ReadonlyArray<string>,
@@ -138,8 +229,9 @@ export const extract = (
   const invalid: Array<string> = [];
   const malformed: Array<string> = [];
 
+  const findCatalogs = createCatalogFinder(texts);
   for (const path of npmPaths(paths)) {
-    const read = readNpmRanges(texts.get(path) ?? '');
+    const read = readNpmRanges(texts.get(path) ?? '', findCatalogs(path));
     if (read === null) {
       invalid.push(path);
       continue;

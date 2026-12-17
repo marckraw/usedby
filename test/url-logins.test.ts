@@ -18,7 +18,8 @@ test('a login in a dependency URL is not kept', () => {
     }),
   );
   assert.deepEqual(read?.ranges, {
-    alias: 'npm:@acme/ui@4.0.0',
+    // An alias counts as the package it installs.
+    '@acme/ui': '4.0.0',
     bare: 'git+ssh://git@github.com/acme/a.git#v1',
     both: 'git+https://***@github.com/acme/b.git#v2',
     odd: 'https://***@example.com/c.tgz',
