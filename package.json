@@ -1,6 +1,6 @@
 {
   "name": "usedby",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Find every GitHub repository you can reach that uses a project, and which version it uses",
   "keywords": [
     "cli",
