@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Definitions } from './definitions.ts';
 import { messageOf, UserError } from './errors.ts';
-import { extract, wantedPaths } from './extract.ts';
+import { catalogPaths, extract, wantedPaths } from './extract.ts';
 import { GitHubError } from './github.ts';
 import type { GitHub } from './github.ts';
+import { READER } from './index-file.ts';
 import type { Index, IndexedRepo } from './index-file.ts';
 
 const BLOBS_PER_QUERY = 50;
@@ -236,28 +237,61 @@ const readTree = async (github: GitHub, repo: ListedRepo): Promise<Tree> => {
   }
 };
 
+interface Choice {
+  /** What the chosen files add up to, in bytes. */
+  bytes: number;
+  /** Hashes by path. */
+  chosen: Map<string, string>;
+  leftOut: number;
+}
+
+/** Adds the files to the choice, smallest first, as long as they fit. */
+const addFiles = (choice: Choice, files: ReadonlyArray<{ path: string } & TreeFile>): void => {
+  for (const { path, sha, size } of files.toSorted((a, b) => a.size - b.size)) {
+    if (choice.bytes + size > MOST_MB_PER_REPO * 1_000_000) {
+      choice.leftOut += 1;
+    } else {
+      choice.bytes += size;
+      choice.chosen.set(path, sha);
+    }
+  }
+};
+
 /**
  * The hashes of the files to read, by path, and how many are left out because all of them together
  * are too large to hold. The smallest go first, so a huge one does not take the place of the rest.
  */
-const chooseFiles = (
-  definitions: Definitions,
-  { files }: Tree,
-): { chosen: Map<string, string>; leftOut: number } => {
+const chooseFiles = (definitions: Definitions, { files }: Tree): Choice => {
   const wanted = [...wantedPaths(definitions, [...files.keys()])].flatMap((path) => {
     const file = files.get(path);
     return file === undefined ? [] : [{ path, ...file }];
   });
-  const chosen = new Map<string, string>();
-  let bytes = 0;
-  for (const { path, sha, size } of wanted.toSorted((a, b) => a.size - b.size)) {
-    bytes += size;
-    if (bytes > MOST_MB_PER_REPO * 1_000_000) {
-      break;
-    }
-    chosen.set(path, sha);
-  }
-  return { chosen, leftOut: wanted.length - chosen.size };
+  const choice: Choice = { bytes: 0, chosen: new Map(), leftOut: 0 };
+  addFiles(choice, wanted);
+  return choice;
+};
+
+/**
+ * Adds the catalog files that a `catalog:` range in the package.json files read may come from.
+ * Repositories without one get nothing more to read.
+ */
+const chooseCatalogFiles = (
+  { files }: Tree,
+  choice: Choice,
+  texts: ReadonlyMap<string, string>,
+): Array<string> => {
+  const read = new Map(
+    [...choice.chosen].flatMap(([path, sha]) => {
+      const text = texts.get(sha);
+      return text === undefined ? [] : [[path, text] as const];
+    }),
+  );
+  const more = [...catalogPaths([...files.keys()], read)].flatMap((path) => {
+    const file = files.get(path);
+    return file === undefined || choice.chosen.has(path) ? [] : [{ path, ...file }];
+  });
+  addFiles(choice, more);
+  return more.flatMap(({ path }) => choice.chosen.get(path) ?? []);
 };
 
 const blobSchema = z.object({
@@ -319,6 +353,12 @@ const readBlobs = async (
   return { failed, texts };
 };
 
+/** Whether a record has a range an older usedby kept as written, and this one reads further. */
+const keptAsWritten = ({ npm }: IndexedRepo): boolean =>
+  npm.some(({ ranges }) =>
+    Object.values(ranges).some((range) => range.startsWith('catalog:') || range.startsWith('npm:')),
+  );
+
 /** What decides the files a sync reads. `npm` is left out: it is answered from the package.json files read anyway. */
 const hashDefinitions = (definitions: Definitions): string =>
   createHash('sha256')
@@ -373,6 +413,12 @@ export const sync = async ({
       .map((repo) => [repo.name, repo]),
   );
   const retry = new Set((base?.unread ?? []).map(({ name }) => name));
+  // An older usedby kept catalog: and npm: ranges as written: read those repositories once more.
+  const stale = new Set(
+    base?.reader === READER
+      ? []
+      : (base?.repos ?? []).filter(keptAsWritten).map(({ name }) => name),
+  );
   const changed = found.filter((repo) => {
     const old = before.get(repo.name);
     return (
@@ -380,7 +426,8 @@ export const sync = async ({
       old === undefined ||
       old.pushedAt !== repo.pushedAt ||
       old.branch !== repo.branch ||
-      retry.has(repo.name)
+      retry.has(repo.name) ||
+      stale.has(repo.name)
     );
   });
 
@@ -409,17 +456,40 @@ export const sync = async ({
   const choices = new Map(
     [...trees].map(([name, tree]) => [name, chooseFiles(definitions, tree)] as const),
   );
-  const blobs = new Map<string, Blob>();
-  for (const repo of changed) {
-    for (const sha of choices.get(repo.name)?.chosen.values() ?? []) {
-      blobs.set(sha, { repoId: repo.id, sha });
+  const blobsOf = (shas: (repo: ListedRepo) => Iterable<string>): Array<Blob> => {
+    const blobs = new Map<string, Blob>();
+    for (const repo of changed) {
+      for (const sha of shas(repo)) {
+        blobs.set(sha, { repoId: repo.id, sha });
+      }
     }
-  }
+    return [...blobs.values()];
+  };
+  const first = blobsOf((repo) => choices.get(repo.name)?.chosen.values() ?? []);
   let blobsRead = 0;
-  const { failed, texts } = await readBlobs(github, [...blobs.values()], (count) => {
+  const firstRead = await readBlobs(github, first, (count) => {
     blobsRead += count;
-    onProgress(`Reading dependency files: ${blobsRead} of ${blobs.size}`);
+    onProgress(`Reading dependency files: ${blobsRead} of ${first.length}`);
   });
+
+  // Catalogs are read only where a package.json names one, in one more round for all of them.
+  const second = blobsOf((repo) => {
+    const tree = trees.get(repo.name);
+    const choice = choices.get(repo.name);
+    return tree === undefined || choice === undefined
+      ? []
+      : chooseCatalogFiles(tree, choice, firstRead.texts);
+  });
+  let catalogsRead = 0;
+  const secondRead =
+    second.length === 0
+      ? { failed: new Map<string, string>(), texts: new Map<string, string>() }
+      : await readBlobs(github, second, (count) => {
+          catalogsRead += count;
+          onProgress(`Reading catalogs: ${catalogsRead} of ${second.length}`);
+        });
+  const failed = new Map([...firstRead.failed, ...secondRead.failed]);
+  const texts = new Map([...firstRead.texts, ...secondRead.texts]);
 
   const fresh = new Map<string, IndexedRepo>();
   for (const repo of changed) {
@@ -480,6 +550,7 @@ export const sync = async ({
       hiddenOrgs,
       login: user.login,
       repos: records.toSorted((a, b) => a.name.localeCompare(b.name)),
+      reader: READER,
       schema: 1,
       syncedAt: now.toISOString(),
       unread: [...unread].map(([name, reason]) => ({ name, reason })),
