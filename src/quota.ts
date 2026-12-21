@@ -53,9 +53,13 @@ export const checkQuota = ({
   }
 
   const options: Array<string> = [];
+  const minutes = Math.max(1, Math.ceil((resetAt - now.getTime()) / 60_000));
+  const wait = `in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
   if (needed <= limit - reserved || (force && needed <= limit)) {
-    const minutes = Math.max(1, Math.ceil((resetAt - now.getTime()) / 60_000));
-    options.push(`Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`);
+    options.push(`Try again ${wait}.`);
+  } else if (!isEnough && needed <= limit) {
+    // Even a full hour is too little without --force.
+    options.push(`Use "usedby sync --force" ${wait}.`);
   }
   if (isEnough) {
     options.push('Use "usedby sync --force" to sync now anyway.');

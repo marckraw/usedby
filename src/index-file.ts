@@ -40,12 +40,20 @@ const indexSchema = z.object({
   /** Organizations whose repositories are missing: the token is not authorized for their single sign-on. */
   hiddenOrgs: z.array(z.string()).optional(),
   login: z.string(),
+  /**
+   * How package.json files were read. Before 2, `catalog:` and `npm:` ranges were kept as written:
+   * the next sync reads the repositories that have one again.
+   */
+  reader: z.number().optional(),
   repos: z.array(repoSchema),
   schema: z.literal(1),
   syncedAt: z.string(),
   /** Repositories the last sync could not read. An older record of them may be in `repos`. */
   unread: z.array(z.object({ name: z.string(), reason: z.string() })),
 });
+
+/** See `reader` in the index. */
+export const READER = 2;
 
 export type Index = z.infer<typeof indexSchema>;
 export type IndexedRepo = z.infer<typeof repoSchema>;

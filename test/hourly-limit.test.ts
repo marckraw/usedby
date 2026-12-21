@@ -100,3 +100,9 @@ test('waiting is not suggested when it would not help', () => {
     return true;
   });
 });
+
+test('a sync that takes nearly the whole hour is told to wait and then force', () => {
+  assert.throws(check(4500, 3000), /"usedby sync --force" in 20 minutes/);
+  // With --force already given, waiting is enough.
+  assert.throws(check(4500, 3000, true), /Try again in 20 minutes/);
+});

@@ -100,7 +100,7 @@ const run = async (command: Command): Promise<number> => {
         : await requireIndex();
       const orgs = resolveOrgs(all, command.orgs);
       const index = limitToOrgs(all, orgs);
-      const usages = findUsages(index, project, new Set(config.definitions.keys()));
+      const usages = findUsages(index, project, config.definitions);
       if (json) {
         print(
           printableJson({

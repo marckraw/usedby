@@ -24,6 +24,12 @@ const definitionSchema = z.strictObject({
     .default([]),
   /** Folder names whose copies of the file do not count, such as test fixtures. */
   ignoreFolders: z.array(z.string()).default([]),
+  /**
+   * The project's npm package. A repository where a package.json outside `ignoreFolders` names it
+   * uses the project at that range, and the definition's other places are not read for that
+   * repository at all.
+   */
+  npm: z.string().min(1).optional(),
 });
 
 const configSchema = z.strictObject({
@@ -41,7 +47,7 @@ export interface Config {
   ignoreOrgs: ReadonlyArray<string>;
 }
 
-/** Projects that are not npm packages, so no package.json names them. */
+/** Projects found by more than a package.json: Chaperone was only a binary before 0.13. */
 const BUILT_IN: Readonly<Record<'chaperone', Definition>> = {
   chaperone: {
     file: '.chaperone.json',
@@ -57,6 +63,7 @@ const BUILT_IN: Readonly<Record<'chaperone', Definition>> = {
       },
     ],
     ignoreFolders: ['canaries', 'fixtures', '__fixtures__'],
+    npm: 'chaperone-cli',
   },
 };
 
@@ -108,7 +115,8 @@ export const loadConfig = async (path = configPath()): Promise<Config> => {
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
-const isBelow = (path: string, folders: ReadonlyArray<string>): boolean =>
+/** Whether a folder on the path has one of these names. */
+export const isBelow = (path: string, folders: ReadonlyArray<string>): boolean =>
   path
     .split('/')
     .slice(0, -1)

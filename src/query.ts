@@ -1,3 +1,5 @@
+import { isBelow } from './definitions.ts';
+import type { Definition, Definitions } from './definitions.ts';
 import { UserError } from './errors.ts';
 import type { Index, IndexedRepo } from './index-file.ts';
 
@@ -85,32 +87,49 @@ export const compareVersions = (a: string | null, b: string | null): number => {
   return (a ?? '').localeCompare(b ?? '');
 };
 
+type Use = Pick<Usage, 'from' | 'path' | 'version'>;
+
+const packageUses = (
+  repo: IndexedRepo,
+  name: string,
+  ignoreFolders: ReadonlyArray<string> = [],
+): Array<Use> =>
+  repo.npm.flatMap(({ path, ranges }) =>
+    Object.hasOwn(ranges, name) && !isBelow(path, ignoreFolders)
+      ? [{ from: path, path, version: ranges[name] ?? null }]
+      : [],
+  );
+
+/**
+ * A repository that names the definition's npm package, outside its ignored folders, is counted by
+ * those package.json files alone.
+ */
 const usesIn = (
   repo: IndexedRepo,
   project: string,
-  isDefined: boolean,
-): Array<Pick<Usage, 'from' | 'path' | 'version'>> => {
-  if (isDefined) {
-    return repo.uses.filter((use) => use.project === project);
+  definition: Definition | undefined,
+): Array<Use> => {
+  if (definition === undefined) {
+    return packageUses(
+      repo,
+      project.startsWith(NPM_PREFIX) ? project.slice(NPM_PREFIX.length) : project,
+    );
   }
-  const name = project.startsWith(NPM_PREFIX) ? project.slice(NPM_PREFIX.length) : project;
-  return repo.npm.flatMap(({ path, ranges }) =>
-    Object.hasOwn(ranges, name) ? [{ from: path, path, version: ranges[name] ?? null }] : [],
-  );
+  const fromPackages =
+    definition.npm === undefined ? [] : packageUses(repo, definition.npm, definition.ignoreFolders);
+  return fromPackages.length > 0
+    ? fromPackages
+    : repo.uses.filter((use) => use.project === project);
 };
 
 /**
  * Every place that uses the project, newest version first. A defined project wins over an npm
  * package of the same name; `npm:<name>` asks for the package.
  */
-export const findUsages = (
-  index: Index,
-  project: string,
-  defined: ReadonlySet<string>,
-): Array<Usage> =>
+export const findUsages = (index: Index, project: string, definitions: Definitions): Array<Usage> =>
   index.repos
     .flatMap((repo) =>
-      usesIn(repo, project, defined.has(project)).map(({ from, path, version }) => ({
+      usesIn(repo, project, definitions.get(project)).map(({ from, path, version }) => ({
         archived: repo.archived,
         fork: repo.fork,
         from,

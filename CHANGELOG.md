@@ -1,5 +1,17 @@
 # usedby
 
+## 0.5.0
+
+### Minor Changes
+
+- f971158: A dependency kept in a catalog shows its range, not `catalog:`. usedby reads the catalogs of pnpm (`pnpm-workspace.yaml`), Yarn 4.10 and later (`.yarnrc.yml`) and Bun (`package.json`), default and named. An alias such as `"ui": "npm:@acme/ui@^4.2.0"` counts as `@acme/ui` at `^4.2.0`. `workspace:`, `link:`, `file:`, `portal:`, git and URL ranges, and a catalog or entry that is missing, are shown as written, as before. The first sync after updating reads again the repositories whose index still has a `catalog:` or `npm:` range; the others are not read again.
+
+## 0.4.0
+
+### Minor Changes
+
+- 0ffcecf: The built-in chaperone project also counts repositories that have the `chaperone-cli` npm package in a package.json, at that range. Where a repository has both, the package wins over an old `chaperoneVersion` pin. Your own definitions can do the same with the new `npm` field. The index you have stays valid: adding `npm` doesn't make the next sync read everything again.
+
 ## 0.3.0
 
 ### Minor Changes
