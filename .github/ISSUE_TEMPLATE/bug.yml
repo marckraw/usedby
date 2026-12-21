@@ -1,0 +1,28 @@
+name: Bug
+description: usedby reports something wrong, misses a repository, or fails to run
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This is a public repository, and usedby's output names your private ones. Replace their names before you paste anything.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should happen instead
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The command, its exit code, and the part of the `package.json`, catalog or workflow it reads wrongly.
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: What `usedby --version` and `node --version` print, and your operating system.
+      render: text
+    validations:
+      required: true
