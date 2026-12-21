@@ -33,12 +33,19 @@ const definitionSchema = z.strictObject({
 });
 
 const configSchema = z.strictObject({
+  /** Organizations and accounts whose repositories are not read. */
+  ignoreOrgs: z.array(z.string().min(1)).default([]),
   projects: z.record(z.string(), definitionSchema).default({}),
 });
 
 export type Definition = z.infer<typeof definitionSchema>;
 
 export type Definitions = ReadonlyMap<string, Definition>;
+
+export interface Config {
+  definitions: Definitions;
+  ignoreOrgs: ReadonlyArray<string>;
+}
 
 /** Projects found by more than a package.json: Chaperone was only a binary before 0.13. */
 const BUILT_IN: Readonly<Record<'chaperone', Definition>> = {
@@ -67,10 +74,10 @@ export const configPath = (): string =>
     'config.json',
   );
 
-/** The built-in definitions with the user's added; the user's win. */
-export const parseDefinitions = (text: string | null, source: string): Definitions => {
+/** The user's configuration, with the built-in definitions; the user's win. */
+export const parseConfig = (text: string | null, source: string): Config => {
   if (text === null) {
-    return new Map(Object.entries(BUILT_IN));
+    return { definitions: new Map(Object.entries(BUILT_IN)), ignoreOrgs: [] };
   }
 
   let json: unknown;
@@ -84,10 +91,17 @@ export const parseDefinitions = (text: string | null, source: string): Definitio
   if (!parsed.success) {
     throw new UserError(`${source} is not valid:\n${z.prettifyError(parsed.error)}`);
   }
-  return new Map([...Object.entries(BUILT_IN), ...Object.entries(parsed.data.projects)]);
+  const { ignoreOrgs, projects } = parsed.data;
+  return {
+    definitions: new Map([...Object.entries(BUILT_IN), ...Object.entries(projects)]),
+    ignoreOrgs,
+  };
 };
 
-export const loadDefinitions = async (path = configPath()): Promise<Definitions> => {
+export const parseDefinitions = (text: string | null, source: string): Definitions =>
+  parseConfig(text, source).definitions;
+
+export const loadConfig = async (path = configPath()): Promise<Config> => {
   let text: string | null = null;
   try {
     text = await readFile(path, 'utf8');
@@ -96,7 +110,7 @@ export const loadDefinitions = async (path = configPath()): Promise<Definitions>
       throw new UserError(`cannot read ${path}: ${messageOf(error)}`);
     }
   }
-  return parseDefinitions(text, path);
+  return parseConfig(text, path);
 };
 
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);

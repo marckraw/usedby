@@ -25,7 +25,7 @@ const SSO_HELP =
 export const resolveOrgs = (index: Index, orgs: ReadonlyArray<string>): Array<string> =>
   orgs.map((org) => (org === OWN_ACCOUNT ? index.login : org));
 
-const ownerOf = (repo: string): string => repo.slice(0, repo.indexOf('/'));
+export const ownerOf = (repo: string): string => repo.slice(0, repo.indexOf('/'));
 
 /** Why these organizations are missing, and what to do about it. */
 export const explainHidden = (orgs: ReadonlyArray<string>): string =>

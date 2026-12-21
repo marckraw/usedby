@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { HELP, parseCommand } from './args.ts';
 import type { Command } from './args.ts';
-import { loadDefinitions } from './definitions.ts';
-import type { Definitions } from './definitions.ts';
+import { loadConfig } from './definitions.ts';
+import type { Config } from './definitions.ts';
 import { UserError } from './errors.ts';
 import {
   describeAge,
@@ -33,7 +33,10 @@ const showProgress = (message: string): void => {
   }
 };
 
-const runSync = async (definitions: Definitions, full: boolean): Promise<Index> => {
+const runSync = async (
+  config: Config,
+  { force, full }: { force: boolean; full: boolean },
+): Promise<Index> => {
   // Loaded only here, so a question answered from the index does not pay for it.
   const [{ createGitHub, findToken }, { sync }] = await Promise.all([
     import('./github.ts'),
@@ -42,7 +45,8 @@ const runSync = async (definitions: Definitions, full: boolean): Promise<Index> 
   const started = performance.now();
   try {
     const { index, stats } = await sync({
-      definitions,
+      ...config,
+      force,
       full,
       github: createGitHub(await findToken()),
       now: new Date(),
@@ -81,7 +85,7 @@ const run = async (command: Command): Promise<number> => {
       return 0;
     }
     case 'sync': {
-      const index = await runSync(await loadDefinitions(), command.full);
+      const index = await runSync(await loadConfig(), command);
       describeGaps(index).forEach(note);
       return 0;
     }
@@ -90,11 +94,13 @@ const run = async (command: Command): Promise<number> => {
       return 0;
     case 'find': {
       const { json, project, refresh } = command;
-      const definitions = await loadDefinitions();
-      const all = refresh ? await runSync(definitions, false) : await requireIndex();
+      const config = await loadConfig();
+      const all = refresh
+        ? await runSync(config, { force: false, full: false })
+        : await requireIndex();
       const orgs = resolveOrgs(all, command.orgs);
       const index = limitToOrgs(all, orgs);
-      const usages = findUsages(index, project, definitions);
+      const usages = findUsages(index, project, config.definitions);
       if (json) {
         print(
           printableJson({

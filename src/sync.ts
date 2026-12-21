@@ -7,6 +7,8 @@ import { GitHubError } from './github.ts';
 import type { GitHub } from './github.ts';
 import { READER } from './index-file.ts';
 import type { Index, IndexedRepo } from './index-file.ts';
+import { ownerOf } from './query.ts';
+import { checkQuota } from './quota.ts';
 
 const BLOBS_PER_QUERY = 50;
 const IDS_PER_QUERY = 100;
@@ -39,9 +41,13 @@ export interface SyncStats {
 
 export interface SyncOptions {
   definitions: Definitions;
+  /** Sync also when it leaves little of GitHub's hourly limit. */
+  force?: boolean;
   /** Read every repository, also those with no push since the last sync. */
   full: boolean;
   github: GitHub;
+  /** Organizations and accounts to leave out, in any letter case. */
+  ignoreOrgs?: ReadonlyArray<string>;
   now: Date;
   onProgress: (message: string) => void;
   previous: Index | null;
@@ -375,15 +381,19 @@ const hashDefinitions = (definitions: Definitions): string =>
  */
 export const sync = async ({
   definitions,
+  force = false,
   full,
   github,
+  ignoreOrgs = [],
   now,
   onProgress,
   previous,
 }: SyncOptions): Promise<{ index: Index; stats: SyncStats }> => {
   onProgress('Listing repositories');
   const definitionsHash = hashDefinitions(definitions);
-  const [{ body: user }, { hiddenOrgs, listed }] = await Promise.all([
+  const ignored = new Set(ignoreOrgs.map((org) => org.toLowerCase()));
+  const isWanted = (name: string): boolean => !ignored.has(ownerOf(name).toLowerCase());
+  const [{ body: user }, { hiddenOrgs, listed: all }] = await Promise.all([
     github.rest('user', z.object({ login: z.string() })),
     listWithRest(github, previous?.repos.length ?? 0),
   ]);
@@ -391,16 +401,21 @@ export const sync = async ({
     previous?.login === user.login && previous.definitions === definitionsHash ? previous : null;
   const readAll = full || base === null;
 
-  const ids = readAll
-    ? await listIdsWithGraphql(github)
-    : new Map(base.repos.map(({ id, name }) => [name, id] as const));
+  const listed = all.filter(({ name }) => isWanted(name));
+  const ids = new Map(
+    [
+      ...(readAll
+        ? await listIdsWithGraphql(github)
+        : base.repos.map(({ id, name }) => [name, id] as const)),
+    ].filter(([name]) => isWanted(name)),
+  );
   const names = new Set(listed.map(({ name }) => name));
   const { refused, repos: others } = await listById(
     github,
     [...ids].flatMap(([name, id]) => (names.has(name) ? [] : [id])),
   );
   // A renamed repository is in both lists, with the same name by now.
-  const found = [...listed, ...others.filter(({ name }) => !names.has(name))];
+  const found = [...listed, ...others.filter(({ name }) => !names.has(name) && isWanted(name))];
   // GitHub has them, but not for this token: what is known of them stays.
   const kept = (base?.repos ?? []).filter(({ id }) => refused.has(id));
   const repos = [...found, ...kept];
@@ -429,6 +444,14 @@ export const sync = async ({
       retry.has(repo.name) ||
       stale.has(repo.name)
     );
+  });
+
+  // One request each. The files in them are read with GraphQL, which has a limit of its own.
+  checkQuota({
+    force,
+    needed: changed.filter(({ branch }) => branch !== '').length,
+    now,
+    quota: github.quota(),
   });
 
   const unread = new Map<string, string>(
@@ -547,7 +570,7 @@ export const sync = async ({
   return {
     index: {
       definitions: definitionsHash,
-      hiddenOrgs,
+      hiddenOrgs: hiddenOrgs.filter((org) => !ignored.has(org.toLowerCase())),
       login: user.login,
       repos: records.toSorted((a, b) => a.name.localeCompare(b.name)),
       reader: READER,
