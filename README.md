@@ -86,6 +86,10 @@ Changing a definition makes the next sync read every repository again, unless on
 - A new fork in someone else's account is found by `usedby sync --full`, not by a normal sync.
 - The index holds the names of your private repositories. It stays on your machine, in `~/.cache/usedby/index.json`, readable only by you.
 
+## Bugs and ideas
+
+Open an [issue](https://github.com/marckraw/usedby/issues). usedby's output names your private repositories, so replace their names before you paste it.
+
 ## Development
 
 ```sh
